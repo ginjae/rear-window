@@ -23,7 +23,7 @@ struct ViewerCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .pasteboard) {
             Menu("Find") {
-                Button("Find…") { viewer?.showFind() }.keyboardShortcut("f")
+                Button("Find…") { viewer?.focusSearch() }.keyboardShortcut("f")
                 Button("Find Next") { viewer?.find() }.keyboardShortcut("g")
                 Button("Find Previous") { viewer?.find(backwards: true) }.keyboardShortcut("g", modifiers: [.command, .shift])
             }
@@ -53,15 +53,34 @@ struct MarkdownFile: FileDocument {
     }
 }
 
-/// One document window: the page, plus a find bar while searching.
+/// One document window: the page under a toolbar holding the zoom buttons and a search field.
 struct ViewerWindow: View {
     let fileURL: URL?
     @StateObject private var viewer = Viewer()
     @AppStorage("zoom") private var zoom = 1.0
+    @FocusState private var searching: Bool
 
     var body: some View {
         WebView(webView: viewer.webView)
-            .overlay(alignment: .topTrailing) { if viewer.finding { FindBar(viewer: viewer) } }
+            .underToolbar(viewer.webView)
+            .toolbar {
+                ToolbarItem {
+                    HStack(spacing: 2) { // dividers between the buttons, as in Preview
+                        Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom = zoomed(zoom, by: -0.1) }
+                        Divider().frame(height: 16)
+                        Button("Actual Size", systemImage: "1.magnifyingglass") { zoom = 1 }
+                        Divider().frame(height: 16)
+                        Button("Zoom In", systemImage: "plus.magnifyingglass") { zoom = zoomed(zoom, by: 0.1) }
+                    }
+                    .labelStyle(.iconOnly)
+                }
+                if #available(macOS 26, *) {
+                    ToolbarSpacer(.fixed) // its own glass shape, apart from the search field
+                }
+                ToolbarItem { SearchField(viewer: viewer, focused: $searching) }
+            }
+            .onChange(of: viewer.query) { viewer.find() }
+            .onChange(of: viewer.focusRequests) { searching = true }
             .focusedSceneObject(viewer)
             .onChange(of: fileURL, initial: true) { viewer.fileURL = fileURL }
             .onChange(of: zoom, initial: true) { viewer.webView.pageZoom = zoom }
@@ -72,33 +91,61 @@ struct ViewerWindow: View {
     }
 }
 
-/// Floats over the page like Safari's: type to search, Return for the next match, Esc to close.
-struct FindBar: View {
+extension View {
+    /// On macOS 26 and later, the page runs under the Liquid Glass toolbar and scrolls beneath it.
+    /// obscuredContentInsets tells the web view how much the toolbar covers, so the page still
+    /// starts below it.
+    @ViewBuilder func underToolbar(_ webView: WKWebView) -> some View {
+        if #available(macOS 26, *) {
+            GeometryReader { proxy in
+                ignoresSafeArea(edges: .top)
+                    .onChange(of: proxy.safeAreaInsets.top, initial: true) { _, top in
+                        webView.obscuredContentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+                    }
+            }
+            .ignoresSafeArea(edges: .top)
+        } else {
+            self
+        }
+    }
+}
+
+/// The toolbar's search field: type to highlight every match; Return or ⌘G for the next, ⇧⌘G for
+/// the previous, Esc to clear. The match count shows inside the field.
+struct SearchField: View {
     @ObservedObject var viewer: Viewer
-    @FocusState private var focused: Bool
+    var focused: FocusState<Bool>.Binding
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Find", text: $viewer.query)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 200)
-                .focused($focused)
+                .textFieldStyle(.plain)
+                .focused(focused)
                 .onSubmit { viewer.find() }
-            Text(viewer.findStatus).foregroundStyle(.secondary).monospacedDigit()
-            Button { viewer.find(backwards: true) } label: { Image(systemName: "chevron.up") }
-                .help("Previous match")
-            Button { viewer.find() } label: { Image(systemName: "chevron.down") }
-                .help("Next match")
-            Button("Done") { viewer.finding = false }
+                .onExitCommand { viewer.query = "" }
+            Text(viewer.findStatus).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+            if !viewer.query.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { viewer.query = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .buttonStyle(.borderless)
-        .padding(10)
-        .background(.regularMaterial, in: .rect(cornerRadius: 10))
-        .shadow(radius: 3)
-        .padding(12)
-        .onChange(of: viewer.query) { viewer.find() }
-        .onChange(of: viewer.focusRequests, initial: true) { focused = true }
-        .onExitCommand { viewer.finding = false }
+        .padding(.horizontal, 8)
+        .frame(width: 230)
+        .fieldBackground()
+    }
+}
+
+extension View {
+    /// macOS 26 draws Liquid Glass around toolbar items; before it the field needs its own shape.
+    @ViewBuilder func fieldBackground() -> some View {
+        if #available(macOS 26, *) {
+            self
+        } else {
+            padding(.vertical, 4).background(.quinary, in: .capsule)
+        }
     }
 }
 
@@ -116,10 +163,7 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
 
     let webView = WKWebView()
     var fileURL: URL? { didSet { if fileURL != oldValue { watch(); render() } } }
-    @Published var finding = false {
-        didSet { if !finding { query = ""; find() } } // an empty query clears the highlights and the count
-    }
-    @Published var query = ""
+    @Published var query = "" // an empty query clears the highlights and the count
     @Published private(set) var findStatus = ""
     @Published private(set) var focusRequests = 0
     private var loaded = false
@@ -135,10 +179,7 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
 
     deinit { watcher?.cancel() }
 
-    func showFind() {
-        finding = true
-        focusRequests += 1 // ⌘F again moves focus back to the field
-    }
+    func focusSearch() { focusRequests += 1 }
 
     /// Moves to the next (or previous) match of `query`, highlighting all of them.
     func find(backwards: Bool = false) {

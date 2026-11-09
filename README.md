@@ -10,17 +10,18 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
 - Looks like a Notion page, in light and dark: Notion's colors, fonts, and page width, with its headings, to-do checkboxes, quotes, tables, and code blocks. A leading `# heading` becomes the page title.
+- Uses Liquid Glass on macOS 26 and later. The toolbar's zoom buttons and search field are glass, and the page scrolls under the toolbar. On macOS 14 and 15 the toolbar is standard.
 - Highlights code in fences that name a language and labels each block with the language, as Notion does. About 35 common languages are bundled. Fences with no language or an unknown one are labeled Plain Text.
 - Renders math with KaTeX, offline:
   - Inline: `$e^{i\pi} + 1 = 0$` or `\(x^2\)`
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
   - `$5 and $10` stays plain text: an opening `$` must touch its content, and a closing `$` can't come right before a digit.
   - Invalid TeX shows in red with the error on hover.
-- Finds text with **Edit ▸ Find**:
-  - **⌘F** opens a find bar.
-  - Every match is highlighted, with a count such as "2 of 11".
-  - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** closes the bar.
-- Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**. Every window shares the zoom level, and it persists between launches.
+- Finds text with the search field in the toolbar:
+  - Typing highlights every match, with a count such as "2 of 11" inside the field.
+  - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** clears the field.
+  - **⌘F** (**Edit ▸ Find**) moves to the field.
+- Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**, or the toolbar's zoom out, actual size, and zoom in buttons. Every window shares the zoom level, and it persists between launches.
 - Follows the system light or dark appearance.
 - Loads relative image paths and hides YAML front matter.
 - Gives every heading an anchor, so `[목차](#목차)` links work.
@@ -29,7 +30,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 
 ## Build
 
-Requires macOS 14 or later and Xcode or the Command Line Tools.
+Runs on macOS 14 or later. Building needs the macOS 26 SDK, which comes with Xcode 26 or later or its Command Line Tools.
 
 ```bash
 ./scripts/bundle.sh            # builds build/Rear Window.app
@@ -51,7 +52,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | `Resources/highlight/` | highlight.js 11.12.0 (common languages) |
 | `Info.plist` | Registers Rear Window as a viewer for `net.daringfireball.markdown` |
 
-Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the Markdown file, so relative links and images resolve beside it. The web view can read any local file, so documents can show images from anywhere on disk.
+Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the Markdown file, so relative links and images resolve beside it. On macOS 26 and later the web view extends under the toolbar, and `obscuredContentInsets` tells it how much the toolbar covers, so the page starts below the toolbar and scrolls beneath it. The web view can read any local file, so documents can show images from anywhere on disk.
 
 `Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
 
