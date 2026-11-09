@@ -17,7 +17,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
   - `$5 and $10` stays plain text: an opening `$` must touch its content, and a closing `$` can't come right before a digit.
   - Invalid TeX shows in red with the error on hover.
-  - A formula selects as a whole.
+  - A formula selects as a whole and highlights as one box.
 - Finds text with the search field in the toolbar:
   - Typing highlights every match, with a count such as "2 of 11" inside the field.
   - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** clears the field.

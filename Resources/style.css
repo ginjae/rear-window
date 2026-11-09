@@ -13,7 +13,9 @@
   --border: rgb(233, 233, 231);
   --link-line: rgba(55, 53, 47, 0.4);
   --accent: #2383e2;
-  --selection: rgba(35, 131, 226, 0.28);
+  /* Notion's rgba(35, 131, 226, 0.28) over --bg, made solid so formula boxes (see below) match the
+     browser's highlight exactly; just short of opaque, which the browser would lighten. */
+  --selection: rgba(193, 220, 247, 0.99);
   --find: #fff3a8;
   --find-current: #ffc83d;
 
@@ -40,6 +42,7 @@
     --bg: #191919;
     --bg-code: rgb(32, 32, 32);
     --divider: rgba(255, 255, 255, 0.13);
+    --selection: rgba(28, 55, 81, 0.99);
     --border: rgb(47, 47, 47);
     --link-line: rgba(255, 255, 255, 0.4);
     --find: #5c4a0e;
@@ -169,6 +172,13 @@ img { max-width: 100%; }
 .math { overflow-x: auto; overflow-y: hidden; }
 /* A formula selects as a whole; copying gives its TeX source (see render.js). */
 .katex { -webkit-user-select: all; user-select: all; }
+/* The browser highlights a formula piece by piece (glyphs, struts, stacked limits), which looks broken.
+   Hide that and highlight the whole formula as one box while the selection covers it (see render.js). */
+.katex ::selection, .katex::selection { background: transparent; }
+.katex.selected { background: var(--selection); }
+/* An inline formula's box is shorter than the line the text highlight fills; stretch it to match.
+   Vertical padding on an inline box doesn't move anything. */
+:not(.katex-display) > .katex.selected { padding-block: 0.2em; }
 
 ::highlight(find) { background-color: var(--find); color: var(--fg); }
 ::highlight(find-current) { background-color: var(--find-current); color: rgb(55, 53, 47); }

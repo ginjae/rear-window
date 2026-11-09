@@ -144,6 +144,13 @@ addEventListener("click", (e) => {
   }
 });
 
+// Marks the formulas the selection covers so style.css can highlight each as one box.
+document.addEventListener("selectionchange", () => {
+  const selection = getSelection();
+  for (const formula of content.querySelectorAll(".katex"))
+    formula.classList.toggle("selected", !selection.isCollapsed && selection.containsNode(formula, true));
+});
+
 // Copying puts the Markdown behind the selection on the clipboard, exactly as the file has it, and
 // the selected HTML alongside for rich-text apps. Each end of the selection is traced back into its
 // block's source. Formatting the selection only partly covers (bold, links, inline code) is copied
