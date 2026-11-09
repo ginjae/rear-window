@@ -92,19 +92,36 @@ a { color: inherit; text-decoration: none; border-bottom: 0.05em solid var(--lin
 a:hover { opacity: 1; border-color: var(--fg); }
 a:has(img) { border: 0; opacity: 1; }
 
-ul, ol { margin: 1px 0; padding-left: 1.7em; }
-ol { padding-left: 1.6em; }
-li { padding: 3px 0 3px 0.1em; }
-ol > li { padding-left: 0.2em; }
+/* No left padding on items: the browser leaves an item's padding out of the selection highlight. */
+ul, ol { margin: 1px 0; padding-left: 1.8em; }
+li { padding: 3px 0; }
 li > p { margin: 0; padding: 0; }
 /* Nested lists add no space of their own, so every item is spaced alike. */
 li > ul, li > ol { margin: 0; }
 li:has(> ul, > ol) { padding-bottom: 0; }
-ol ol { list-style-type: lower-alpha; }
-ol ol ol { list-style-type: lower-roman; }
+/* Markers are drawn as ::before content: the browser paints its own markers a separate selection
+   box that leaves hairline seams in the highlight; generated content isn't selected at all. */
+ul, ol { list-style: none; }
+li { position: relative; }
+li::before { position: absolute; top: 3px; right: calc(100% + 0.45em); white-space: nowrap; }
+/* Bullets are shapes centered on the first line: a disc, then a circle, then a square. */
+ul > li::before {
+  content: "";
+  top: calc(3px + 0.57em);
+  right: calc(100% + 0.62em);
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 50%;
+  background: currentColor;
+}
+ul ul > li::before { background: none; box-shadow: inset 0 0 0 1px currentColor; }
+ul ul ul > li::before { border-radius: 0; background: currentColor; box-shadow: none; }
+ol > li::before { content: counter(list-item) "."; }
+ol ol > li::before { content: counter(list-item, lower-alpha) "."; }
+ol ol ol > li::before { content: counter(list-item, lower-roman) "."; }
 
 /* To-dos: Notion's square checkbox; checked items fade and strike through. */
-li:has(> input[type="checkbox"]) { list-style: none; }
+li:has(> input[type="checkbox"])::before { content: none; }
 li > input[type="checkbox"] {
   appearance: none;
   width: 16px;
