@@ -214,5 +214,35 @@ img { max-width: 100%; }
    Vertical padding on an inline box doesn't move anything. */
 :not(.katex-display) > .katex.selected { padding-block: 0.2em; }
 
+/* Data files (table.js, json.js) use the window's width and less room at the top than a document. */
+body:not([data-view="document"]) { padding-top: 16px; }
+body:not([data-view="document"]) article { max-width: none; }
+
+/* A table as wide as its columns, with the page scrolling both ways so the column names and row
+   numbers stay in view. */
+body[data-view="table"] { padding: 0 0 30vh; }
+body[data-view="table"] article { width: max-content; min-width: 100%; }
+.sheet { display: table; width: auto; max-width: none; margin: 0; overflow: visible; border-collapse: separate; border-spacing: 0; }
+.sheet th, .sheet td {
+  max-width: 32em;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Column names as in a Notion database: faint, and on the page's background. */
+.sheet thead th { position: sticky; top: 0; z-index: 1; color: var(--fg-faint); background: var(--bg); font-weight: 500; cursor: default; }
+.sheet th[aria-sort="ascending"]::after { content: " ↑"; }
+.sheet th[aria-sort="descending"]::after { content: " ↓"; }
+.sheet .number { text-align: right; font-variant-numeric: tabular-nums; }
+/* Row numbers are generated content, so find and copying pass over them. */
+.sheet .n { position: sticky; left: 0; min-width: 2em; color: var(--fg-faint); background: var(--bg); text-align: right; font-variant-numeric: tabular-nums; }
+.sheet td.n::before { content: attr(data-n); }
+.sheet thead .n { z-index: 2; }
+
+/* The file as written */
+pre.source { margin: 0; padding: 0; overflow: visible; background: none; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 ::highlight(find) { background-color: var(--find); color: var(--fg); }
 ::highlight(find-current) { background-color: var(--find-current); color: rgb(55, 53, 47); }

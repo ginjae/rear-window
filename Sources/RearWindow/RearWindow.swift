@@ -5,7 +5,7 @@ import WebKit
 @main
 struct RearWindowApp: App {
     var body: some Scene {
-        DocumentGroup(viewing: MarkdownFile.self) { file in
+        DocumentGroup(viewing: ViewedFile.self) { file in
             ViewerWindow(fileURL: file.fileURL)
                 .frame(minWidth: 480, minHeight: 360)
         }
@@ -14,8 +14,8 @@ struct RearWindowApp: App {
     }
 }
 
-/// Edit ▸ Find for the frontmost window, and View menu zoom. The zoom level is shared by
-/// every window and remembered between launches.
+/// Edit ▸ Find for the frontmost window, and the View menu: how to show a data file, and zoom.
+/// The zoom level is shared by every window and remembered between launches.
 struct ViewerCommands: Commands {
     @AppStorage("zoom") private var zoom = 1.0
     @FocusedObject private var viewer: Viewer?
@@ -29,6 +29,14 @@ struct ViewerCommands: Commands {
             }
             .disabled(viewer == nil)
         }
+        CommandGroup(before: .toolbar) {
+            ForEach(Array(PageView.allCases.enumerated()), id: \.element) { index, view in
+                Toggle(view.menuTitle, isOn: Binding(get: { viewer?.view == view }, set: { _ in viewer?.show(view) }))
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                    .disabled(viewer?.views.contains(view) != true)
+            }
+            Divider()
+        }
         CommandGroup(after: .toolbar) {
             Button("Actual Size") { zoom = 1 }.keyboardShortcut("0")
             Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("+")
@@ -41,10 +49,10 @@ func zoomed(_ zoom: Double, by step: Double) -> Double {
     min(3, max(0.5, ((zoom + step) * 10).rounded() / 10))
 }
 
-/// A read-only Markdown document. The window reads and watches the file itself (see Viewer),
+/// A file the app shows, read-only. The window reads and watches the file itself (see Viewer),
 /// so this type only tells DocumentGroup which files it opens.
-struct MarkdownFile: FileDocument {
-    static let readableContentTypes = [UTType(importedAs: "net.daringfireball.markdown"), .plainText]
+struct ViewedFile: FileDocument {
+    static let readableContentTypes = [UTType(importedAs: "net.daringfireball.markdown"), .commaSeparatedText, .tabSeparatedText, .plainText]
 
     init(configuration: ReadConfiguration) throws {}
 
@@ -53,7 +61,37 @@ struct MarkdownFile: FileDocument {
     }
 }
 
-/// One document window: the page under a toolbar holding the zoom buttons and a search field.
+/// The kinds of file the page shows, by the names render.js gives them. Other text shows as Markdown.
+enum Format: String {
+    case markdown, csv, tsv
+
+    init?(_ url: URL) {
+        switch url.pathExtension.lowercased() {
+        case "md", "markdown", "mdown", "mkd": self = .markdown
+        case "csv": self = .csv
+        case "tsv": self = .tsv
+        default: return nil
+        }
+    }
+}
+
+/// The ways render.js can show a data file. Each format offers some of them.
+enum PageView: String, CaseIterable {
+    case table, tree, source
+
+    var title: String { rawValue.capitalized }
+    var menuTitle: String { "as \(title)" } // as Finder's View menu has "as Icons", "as List"
+    var symbol: String {
+        switch self {
+        case .table: "tablecells"
+        case .tree: "list.bullet.indent"
+        case .source: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+}
+
+/// One document window: the page under a toolbar holding the view picker for data files, the zoom
+/// buttons, and a search field.
 struct ViewerWindow: View {
     let fileURL: URL?
     @StateObject private var viewer = Viewer()
@@ -64,6 +102,20 @@ struct ViewerWindow: View {
         WebView(webView: viewer.webView)
             .underToolbar(viewer.webView)
             .toolbar {
+                if viewer.views.count > 1 {
+                    ToolbarItem {
+                        Picker("View", selection: Binding(get: { viewer.view }, set: { viewer.show($0) })) {
+                            ForEach(viewer.views, id: \.self) { view in
+                                Label(view.title, systemImage: view.symbol).help(view.title).tag(Optional(view))
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelStyle(.iconOnly)
+                    }
+                    if #available(macOS 26, *) {
+                        ToolbarSpacer(.fixed)
+                    }
+                }
                 ToolbarItem {
                     HStack(spacing: 2) { // dividers between the buttons, as in Preview
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom = zoomed(zoom, by: -0.1) }
@@ -79,6 +131,7 @@ struct ViewerWindow: View {
                 }
                 ToolbarItem { SearchField(viewer: viewer, focused: $searching) }
             }
+            .navigationSubtitle(viewer.summary)
             .onChange(of: viewer.query) { viewer.find() }
             .onChange(of: viewer.focusRequests) { searching = true }
             .focusedSceneObject(viewer)
@@ -156,7 +209,8 @@ struct WebView: NSViewRepresentable {
 }
 
 /// Owns a window's web view: renders the file into Resources/index.html, renders it again
-/// whenever the file changes, searches it, and opens clicked links outside the viewer.
+/// whenever the file changes or another view is picked, searches it, and opens clicked links
+/// outside the viewer.
 @MainActor
 final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     private static let page = Bundle.main.url(forResource: "index", withExtension: "html")!
@@ -166,6 +220,9 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var query = "" // an empty query clears the highlights and the count
     @Published private(set) var findStatus = ""
     @Published private(set) var focusRequests = 0
+    @Published private(set) var summary = "" // for the window's subtitle, like "1,204 rows, 8 columns"
+    @Published private(set) var views: [PageView] = [] // what the file can be shown as; none for Markdown
+    @Published private(set) var view: PageView?
     private var loaded = false
     private var pending: Task<Void, Error>?
     private nonisolated(unsafe) var watcher: DispatchSourceFileSystemObject?
@@ -181,21 +238,41 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
 
     func focusSearch() { focusRequests += 1 }
 
+    func show(_ view: PageView?) {
+        guard let view, view != self.view, views.contains(view) else { return }
+        self.view = view
+        render()
+    }
+
     /// Moves to the next (or previous) match of `query`, highlighting all of them.
     func find(backwards: Bool = false) {
         let query = query
         Task {
             let result = try? await webView.callAsyncJavaScript(
                 "return find(query, backwards)", arguments: ["query": query, "backwards": backwards], contentWorld: .page)
-            guard let position = result as? [Int], position.count == 2 else { return }
-            findStatus = query.isEmpty ? "" : position[1] == 0 ? "No results" : "\(position[0]) of \(position[1])"
+            showFindStatus(result)
         }
+    }
+
+    private func showFindStatus(_ result: Any?) {
+        guard let position = result as? [Int], position.count == 2 else { return }
+        findStatus = query.isEmpty ? "" : position[1] == 0 ? "No results" : "\(position[0]) of \(position[1])"
     }
 
     private func render() {
         guard loaded, let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
-        let arguments = ["markdown": Self.text(of: data), "base": fileURL.absoluteString]
-        webView.callAsyncJavaScript("render(markdown, base)", arguments: arguments, in: nil, in: .page)
+        let arguments = ["text": Self.text(of: data), "base": fileURL.absoluteString,
+                         "format": (Format(fileURL) ?? .markdown).rawValue, "view": view?.rawValue ?? ""]
+        Task {
+            let result = try? await webView.callAsyncJavaScript(
+                "return render(text, base, format, view)", arguments: arguments, contentWorld: .page)
+            guard let shown = result as? [String: Any] else { return }
+            let offered = Set((shown["views"] as? [String] ?? []).compactMap(PageView.init))
+            views = PageView.allCases.filter(offered.contains)
+            view = (shown["view"] as? String).flatMap(PageView.init)
+            summary = shown["summary"] as? String ?? ""
+            showFindStatus(shown["found"])
+        }
     }
 
     /// A file's text: UTF-8, or UTF-16 with a byte order mark, or else the encoding Windows used for
@@ -251,7 +328,7 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
         switch url.scheme {
         case "http", "https", "mailto":
             NSWorkspace.shared.open(url)
-        case "file" where ["md", "markdown"].contains(url.pathExtension.lowercased()):
+        case "file" where Format(url) != nil:
             _ = try? await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
         case "file":
             NSWorkspace.shared.activateFileViewerSelecting([url]) // reveal, never launch, other local files

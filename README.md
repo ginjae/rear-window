@@ -2,13 +2,13 @@
 
 # Rear Window
 
-A tiny, read-only Markdown viewer for macOS: about 200 lines of Swift, a 260-line render script, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
+A tiny, read-only viewer for Markdown and CSV files on macOS: about 340 lines of Swift, 500 lines of page scripts, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
 
 ## Features
 
-- Opens `.md` and `.markdown` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
+- Opens `.md`, `.markdown`, `.csv`, and `.tsv` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
 - Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
 - Closes bold, italics, and strikethrough next to Korean, Chinese, and Japanese text, as in `**'구절'**의` or `**용어(term)**을`, which strict CommonMark leaves unformatted.
@@ -27,11 +27,20 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
   - **⌘F** (**Edit ▸ Find**) moves to the field.
 - Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**, or the toolbar's zoom out, actual size, and zoom in buttons. Every window shares the zoom level, and it persists between launches.
 - Copies the Markdown behind the selection, exactly as the file has it: `**bold**`, links, list markers, `$…$` formulas and all. Formatting the selection only partly covers is copied whole, as is any formula, and any table or code block the selection runs into or out of. Rich-text apps get the formatted text instead.
+- Shows CSV and TSV files as a table, like a Notion database:
+  - Quoted fields can hold commas, line breaks, and `""` for a quote, as RFC 4180 has them. A CSV file's delimiter can be a comma, a semicolon, or a tab.
+  - The column names and row numbers stay in view as you scroll. Numbers are right-aligned.
+  - Clicking a column's name sorts by it, ascending, then descending, then back to file order. Columns of numbers sort as numbers.
+  - The window's subtitle counts the rows and columns.
+  - Copying cells gives their text separated by tabs and line breaks, which pastes into Numbers or Excel as cells.
+  - A big file draws a thousand rows at a time, more as you scroll down or find text further on, so even 100,000 rows open in a moment.
+  - **View ▸ as Source** (**⌘3**) or the toolbar's view buttons show the file as written; **as Table** (**⌘1**) goes back.
+- Reads files that aren't UTF-8: UTF-16 with a byte order mark, or the encoding Windows used for your language before UTF-8, which Excel still saves CSV in, such as CP949 for Korean.
 - Follows the system light or dark appearance.
 - Loads relative image paths and hides YAML front matter.
 - Gives every heading an anchor, so `[목차](#목차)` links work.
 - Shows `<details>` as a collapsible toggle, with Markdown inside it rendered too. Find opens one to show a match.
-- Opens web links in your browser and links to other `.md` files in Rear Window. Other local files are revealed in Finder, never launched.
+- Opens web links in your browser and links to other files it can show in Rear Window. Other local files are revealed in Finder, never launched.
 - Doesn't run scripts from a document, and a document can't navigate the window away. A Content Security Policy blocks inline handlers such as `onerror`.
 
 ## Build
@@ -51,20 +60,26 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | --- | --- |
 | `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
 | `Resources/index.html` | The page every window loads once |
-| `Resources/render.js` | `render()`, `find()`, and copying as Markdown, plus math and code-highlighting hooks for marked |
+| `Resources/render.js` | `render()`, which hands the file to its format's script and view, and `find()` |
+| `Resources/markdown.js` | Markdown: marked with math and code highlighting, and copying as Markdown |
+| `Resources/table.js` | CSV and TSV: parsing, and the sortable table |
 | `Resources/style.css` | The Notion-style page and code colors, edited like any web page |
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
 | `Resources/marked-cjk-friendly.js` | [marked-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) 0.1.3, its closing `export` turned into a global for a classic `<script>` |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
 | `Resources/highlight/` | highlight.js 11.12.0 (common languages) |
 | `Resources/AppIcon.png` | The app icon: a 1024 px tile on Apple's icon grid, cut from `AppIcon-source.png`. `bundle.sh` turns it into `AppIcon.icns` and leaves both PNGs out of the app |
-| `Info.plist` | Registers Rear Window as a viewer for `net.daringfireball.markdown` |
+| `Info.plist` | Registers Rear Window as a viewer for Markdown, CSV, and TSV files |
 
 Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the Markdown file, so relative links and images resolve beside it. On macOS 26 and later the web view extends under the toolbar, and `obscuredContentInsets` tells it how much the toolbar covers, so the page starts below the toolbar and scrolls beneath it. The web view can read any local file, so documents can show images from anywhere on disk.
 
 `Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
 
-render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It renders the page in one piece, so HTML that spans blocks, like `<details>` around Markdown, nests as written, with a comment before each block marking where the block sits in the source. Those become each top-level element's range, and the blocks' raw text adds up to the file exactly. On copy, each end of the selection is traced back into its block's source by matching the visible characters against the Markdown, skipping syntax the page doesn't show, and formulas by their TeX source. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
+render.js picks the script for the file's format, which offers one or more views and a summary for the window's subtitle. The toolbar shows a view picker when there's more than one.
+
+markdown.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It renders the page in one piece, so HTML that spans blocks, like `<details>` around Markdown, nests as written, with a comment before each block marking where the block sits in the source. Those become each top-level element's range, and the blocks' raw text adds up to the file exactly. On copy, each end of the selection is traced back into its block's source by matching the visible characters against the Markdown, skipping syntax the page doesn't show, and formulas by their TeX source. table.js keeps every row's HTML but puts only a thousand rows in the page at first: laying out 100,000 rows takes WebKit seconds. Find counts matches in the rows not drawn yet from their text, and draws through a match before going to it.
+
+Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula, and doesn't let a match run from one table cell into the next. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
 
 style.css takes its light values from Notion's own CSS, as used in its HTML export and reproduced by [react-notion-x](https://github.com/NotionX/react-notion-x). Its dark values follow Notion's current dark theme (`#191919`). Code colors use Prism's default light theme, the closest match found for Notion's light code blocks, and Prism's Tomorrow Night in dark mode.
 
