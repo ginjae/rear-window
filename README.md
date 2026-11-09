@@ -30,6 +30,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Follows the system light or dark appearance.
 - Loads relative image paths and hides YAML front matter.
 - Gives every heading an anchor, so `[목차](#목차)` links work.
+- Shows `<details>` as a collapsible toggle, with Markdown inside it rendered too. Find opens one to show a match.
 - Opens web links in your browser and links to other `.md` files in Rear Window. Other local files are revealed in Finder, never launched.
 - Doesn't run scripts from a document, and a document can't navigate the window away. A Content Security Policy blocks inline handlers such as `onerror`.
 
@@ -63,7 +64,7 @@ Each window's web view loads `index.html` from the app bundle once. `Viewer` rea
 
 `Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
 
-render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It parses the file block by block and marks each block's element with where the block sits in the source; the blocks' raw text adds up to the file exactly. On copy, each end of the selection is traced back into its block's source by matching the visible characters against the Markdown, skipping syntax the page doesn't show, and formulas by their TeX source. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
+render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It renders the page in one piece, so HTML that spans blocks, like `<details>` around Markdown, nests as written, with a comment before each block marking where the block sits in the source. Those become each top-level element's range, and the blocks' raw text adds up to the file exactly. On copy, each end of the selection is traced back into its block's source by matching the visible characters against the Markdown, skipping syntax the page doesn't show, and formulas by their TeX source. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
 
 style.css takes its light values from Notion's own CSS, as used in its HTML export and reproduced by [react-notion-x](https://github.com/NotionX/react-notion-x). Its dark values follow Notion's current dark theme (`#191919`). Code colors use Prism's default light theme, the closest match found for Notion's light code blocks, and Prism's Tomorrow Night in dark mode.
 

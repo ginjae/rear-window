@@ -184,6 +184,23 @@ th, td { padding: 7px 9px; border: 1px solid var(--border); line-height: 1.5; te
 th { font-weight: normal; background: var(--bg-code); }
 
 hr { height: 0; margin: 6px 0; border: 0; border-bottom: 1px solid var(--divider); }
+/* <details> as a Notion toggle: what it reveals is indented under its summary. */
+details { margin: 1px 0; padding: 3px 2px 3px 1.4em; }
+summary { margin-left: -1.4em; list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+/* One triangle that turns, as in Notion: the browser's ▶ and ▼ differ in width and shift the summary. */
+summary::before {
+  content: "";
+  display: inline-block;
+  width: 0.52em;
+  height: 0.6em;
+  margin-right: 0.88em; /* with the width, 1.4em: the summary lines up with what it reveals */
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  transition: transform 0.15s ease;
+}
+details[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { summary::before { transition: none; } }
 img { max-width: 100%; }
 
 .math { overflow-x: auto; overflow-y: hidden; }

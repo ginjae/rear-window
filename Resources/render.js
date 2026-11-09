@@ -57,24 +57,36 @@ marked.use({
 // The Markdown on screen, with line endings normalized as marked does and front matter dropped.
 // Copying slices it (see the end of this file).
 let source = "";
+const BLOCK = "rear-window-block"; // marks each block's range in the page's HTML while it's built
 
 // base is the Markdown file's URL, so relative links and images resolve next to it.
 function render(markdown, base) {
   document.querySelector("base").href = base;
   const y = scrollY;
   source = markdown.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "");
-  // Parse block by block so each block's elements can carry where the block sits in `source`.
-  // The blocks' raw text adds up to `source` exactly, and the HTML is the same as parsing it whole.
-  const page = document.createDocumentFragment();
-  let at = 0;
+  // Each top-level element notes where its blocks sit in `source`, for copying. The blocks' raw text
+  // adds up to `source` exactly. The page is parsed as one piece, so HTML that spans blocks (like
+  // <details> around Markdown) nests as written, with a comment before each block marking its range.
+  let html = "", at = 0;
   for (const token of marked.lexer(source)) {
-    const html = document.createElement("template");
-    html.innerHTML = marked.parser([token]);
-    for (const el of html.content.children) Object.assign(el.dataset, { start: at, end: at + token.raw.length });
-    page.append(html.content);
+    html += `<!--${BLOCK} ${at} ${at + token.raw.length}-->` + marked.parser([token]);
     at += token.raw.length;
   }
-  content.replaceChildren(page);
+  content.innerHTML = html;
+  const markers = (root) => {
+    const found = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+    while (walker.nextNode()) if (walker.currentNode.data.startsWith(BLOCK)) found.push(walker.currentNode);
+    return found;
+  };
+  let range = [0, 0];
+  for (const node of [...content.childNodes]) {
+    if (node.nodeType === Node.COMMENT_NODE && node.data.startsWith(BLOCK)) range = node.data.split(" ").slice(1).map(Number);
+    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+    const start = range[0];
+    for (const inner of markers(node)) range = inner.data.split(" ").slice(1).map(Number); // blocks it holds
+    Object.assign(node.dataset, { start, end: range[1] });
+  }
+  for (const marker of markers(content)) marker.remove();
   for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
     h.id ||= h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
   if (findQuery) {
@@ -99,6 +111,9 @@ function find(query, backwards) {
   }
   const n = matches.length;
   if (n) current = current < 0 ? (backwards ? n - 1 : 0) : (current + (backwards ? n - 1 : 1)) % n;
+  // Open any collapsed <details> around the match, as Safari's find does.
+  for (let el = matches[current]?.startContainer.parentElement; el; el = el.parentElement?.closest("details"))
+    if (el.matches("details:not([open])")) el.open = true;
   paint();
   const rect = matches[current]?.getBoundingClientRect();
   if (rect) scrollBy(0, rect.top - innerHeight / 3);
