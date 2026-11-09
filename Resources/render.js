@@ -1,5 +1,5 @@
 // Turns the Markdown passed to render() into HTML inside #content.
-// Loaded by index.html after marked.js and katex.min.js; Viewer.swift calls render() on load and on every change.
+// Loaded by index.html after marked, KaTeX and highlight.js; Viewer.swift calls render() on load and on every change.
 
 const content = document.getElementById("content");
 
@@ -36,8 +36,14 @@ marked.use({
     },
   ],
   renderer: {
-    // ```math fences, as GitHub renders them; other languages fall back to the default renderer
-    code: ({ text, lang }) => (lang === "math" ? displayMath(text) : false),
+    // ```math fences render as math, as on GitHub. Fences naming a language highlight.js knows get
+    // highlighted; the rest, including fences with no language, fall back to marked's plain <pre>.
+    code({ text, lang }) {
+      const language = (lang ?? "").match(/^\S*/)[0];
+      if (language === "math") return displayMath(text);
+      if (!hljs.getLanguage(language)) return false;
+      return `<pre><code class="hljs language-${language}">${hljs.highlight(text, { language }).value}</code></pre>\n`;
+    },
   },
 });
 

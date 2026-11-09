@@ -47,6 +47,7 @@ pre, code, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 code { padding: .2em .4em; border-radius: 6px; background: var(--subtle); font-size: .875em; }
 pre { padding: 16px; overflow: auto; border-radius: 6px; background: var(--subtle); line-height: 1.45; }
 pre code { padding: 0; background: none; }
+pre code.hljs { padding: 0; color: inherit; background: none; } /* keep our code block box; take only the theme's token colors */
 
 blockquote { margin-left: 0; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--border); }
 
