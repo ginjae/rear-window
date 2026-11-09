@@ -1,23 +1,30 @@
 # Rear Window
 
-A tiny, read-only Markdown viewer for macOS: about 100 lines of Swift, a small render script, and two bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown and [KaTeX](https://katex.org) for math. The built app is about 800 KB, most of it KaTeX.
+A tiny, read-only Markdown viewer for macOS: about 200 lines of Swift, a 130-line render script, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 1.1 MB, most of it KaTeX.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
 
 ## Features
 
 - Opens `.md` and `.markdown` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
+- Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
+- Highlights code in fences that name a language, with GitHub's light and dark themes. About 35 common languages are bundled. Fences with no language or an unknown one stay plain.
 - Renders math with KaTeX, offline:
   - Inline: `$e^{i\pi} + 1 = 0$` or `\(x^2\)`
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
   - `$5 and $10` stays plain text: an opening `$` must touch its content, and a closing `$` can't come right before a digit.
   - Invalid TeX shows in red with the error on hover.
+- Finds text with **Edit ▸ Find**:
+  - **⌘F** opens a find bar.
+  - Every match is highlighted, with a count such as "2 of 11".
+  - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** closes the bar.
+- Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**. Every window shares the zoom level, and it persists between launches.
 - Follows the system light or dark appearance.
 - Loads relative image paths and hides YAML front matter.
 - Gives every heading an anchor, so `[목차](#목차)` links work.
 - Opens web links in your browser and links to other `.md` files in Rear Window. Other local files are revealed in Finder, never launched.
-- Doesn't run scripts from a document. A Content Security Policy blocks inline handlers such as `onerror`.
+- Doesn't run scripts from a document, and a document can't navigate the window away. A Content Security Policy blocks inline handlers such as `onerror`.
 
 ## Build
 
@@ -34,16 +41,20 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 
 | File | Role |
 | --- | --- |
-| `Sources/RearWindow/RearWindow.swift` | App, read-only `FileDocument`, `WKWebView` wrapper, and link handling |
-| `Resources/render.js` | Math syntax for marked, heading anchors, and the `render()` the page calls |
+| `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
+| `Resources/index.html` | The page every window loads once |
+| `Resources/render.js` | `render()` and `find()`, plus math and code-highlighting hooks for marked |
 | `Resources/style.css` | Page styles, edited like any web page |
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
+| `Resources/highlight/` | highlight.js 11.12.0 (common languages) and its GitHub light and dark themes |
 | `Info.plist` | Registers Rear Window as a viewer for `net.daringfireball.markdown` |
 
-The view builds a small HTML page that loads the bundled scripts and stylesheets by absolute `file://` URL and passes the Markdown, JSON-encoded, to `render()`. It writes the page to a temp file and loads it with `loadFileURL`, so the page can read local images. `<base href>` points at the Markdown file, so relative paths resolve beside it.
+Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the Markdown file, so relative links and images resolve beside it. The web view can read any local file, so documents can show images from anywhere on disk.
 
-render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written.
+`Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
+
+render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
 
 To update the libraries:
 
@@ -54,6 +65,11 @@ K=https://cdn.jsdelivr.net/npm/katex@<version>/dist
 curl -fL -o Resources/katex/katex.min.js $K/katex.min.js
 curl -fL -o Resources/katex/katex.min.css $K/katex.min.css
 for f in Resources/katex/fonts/*.woff2; do curl -fL -o "$f" "$K/fonts/$(basename "$f")"; done
+
+H=https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@<version>
+curl -fL -o Resources/highlight/highlight.min.js $H/highlight.min.js
+curl -fL -o Resources/highlight/github.min.css $H/styles/github.min.css
+curl -fL -o Resources/highlight/github-dark.min.css $H/styles/github-dark.min.css
 ```
 
 If a KaTeX release adds or renames fonts, download the new ones too.
