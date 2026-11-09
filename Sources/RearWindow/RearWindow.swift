@@ -194,9 +194,27 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func render() {
         guard loaded, let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
-        let arguments = ["markdown": String(decoding: data, as: UTF8.self), "base": fileURL.absoluteString]
+        let arguments = ["markdown": Self.text(of: data), "base": fileURL.absoluteString]
         webView.callAsyncJavaScript("render(markdown, base)", arguments: arguments, in: nil, in: .page)
     }
+
+    /// A file's text: UTF-8, or UTF-16 with a byte order mark, or else the encoding Windows used for
+    /// the user's language before UTF-8, which Excel still saves CSV in (CP949 for Korean).
+    static func text(of data: Data) -> String {
+        let encodings = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) ? [.utf16] : [.utf8, legacyEncoding]
+        for encoding in encodings {
+            if let text = String(data: data, encoding: encoding) { return text }
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static let legacyEncoding: String.Encoding = {
+        let codePages: [(language: String, codePage: UInt32)] = [("ko", 949), ("ja", 932), ("zh-Hans", 936), ("zh-Hant", 950)]
+        let codePage = Locale.preferredLanguages.lazy.compactMap { preferred in
+            codePages.first { preferred.hasPrefix($0.language) }?.codePage
+        }.first ?? 1252 // Western European
+        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringConvertWindowsCodepageToEncoding(codePage)))
+    }()
 
     private func watch() {
         watcher?.cancel()
