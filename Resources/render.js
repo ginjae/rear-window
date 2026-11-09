@@ -36,13 +36,16 @@ marked.use({
     },
   ],
   renderer: {
-    // ```math fences render as math, as on GitHub. Fences naming a language highlight.js knows get
-    // highlighted; the rest, including fences with no language, fall back to marked's plain <pre>.
+    // ```math fences render as math, as on GitHub. Other fences are highlighted when highlight.js
+    // knows the language and labeled with its name, as Notion does; the rest are "Plain Text".
     code({ text, lang }) {
-      const language = (lang ?? "").match(/^\S*/)[0];
-      if (language === "math") return displayMath(text);
-      if (!hljs.getLanguage(language)) return false;
-      return `<pre><code class="hljs language-${language}">${hljs.highlight(text, { language }).value}</code></pre>\n`;
+      const requested = (lang ?? "").match(/^\S*/)[0];
+      if (requested === "math") return displayMath(text);
+      const language = hljs.getLanguage(requested) ? requested : "plaintext";
+      const names = hljs.getLanguage(language).name.split(", "); // e.g. "HTML, XML"
+      const label = language === "plaintext" ? "Plain Text" : names.find((n) => n.toLowerCase() === language.toLowerCase()) ?? names[0];
+      const html = hljs.highlight(text, { language }).value;
+      return `<pre data-language="${label}"><code class="hljs language-${language}">${html}</code></pre>\n`;
     },
   },
 });

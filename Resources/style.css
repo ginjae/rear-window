@@ -1,70 +1,172 @@
+/* Notion's page style. Light values come from Notion's own CSS (its HTML export and the
+   react-notion-x renderer); dark values follow Notion's current dark theme. */
+
 :root {
-  --fg: #1f2328;
-  --muted: #59636e;
-  --border: #d1d9e0;
-  --subtle: #f6f8fa;
-  --link: #0969da;
+  --fg: rgb(55, 53, 47);
+  --fg-faint: rgba(55, 53, 47, 0.5);
+  --fg-done: rgba(55, 53, 47, 0.375);
+  --bg: #fff;
+  --bg-code: rgb(247, 246, 243);
+  --bg-inline-code: rgba(135, 131, 120, 0.15);
+  --inline-code: #eb5757;
+  --divider: rgba(55, 53, 47, 0.16);
+  --border: rgb(233, 233, 231);
+  --link-line: rgba(55, 53, 47, 0.4);
+  --accent: #2383e2;
+  --selection: rgba(35, 131, 226, 0.28);
+  --find: #fff3a8;
+  --find-current: #ffc83d;
+
+  /* Code tokens: Prism's default light theme, the closest match found for Notion's light code blocks. */
+  --tok-comment: slategray;
+  --tok-punctuation: #999;
+  --tok-keyword: #07a;
+  --tok-string: #690;
+  --tok-number: #905;
+  --tok-function: #dd4a68;
+  --tok-variable: #e90;
+  --tok-operator: #9a6e3a;
+
+  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif,
+    "Segoe UI Emoji", "Segoe UI Symbol";
+  --mono: "SFMono-Regular", Menlo, Consolas, "PT Mono", "Liberation Mono", Courier, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg: #e6edf3;
-    --muted: #9198a1;
-    --border: #3d444d;
-    --subtle: #ffffff0d;
-    --link: #4493f8;
+    --fg: #d4d4d4;
+    --fg-faint: rgba(255, 255, 255, 0.46);
+    --fg-done: rgba(255, 255, 255, 0.3);
+    --bg: #191919;
+    --bg-code: rgb(32, 32, 32);
+    --divider: rgba(255, 255, 255, 0.13);
+    --border: rgb(47, 47, 47);
+    --link-line: rgba(255, 255, 255, 0.4);
+    --find: #5c4a0e;
+    --find-current: #e3b341;
+
+    /* Prism's Tomorrow Night theme, standing in for Notion's dark code colors. */
+    --tok-comment: #999;
+    --tok-punctuation: #ccc;
+    --tok-keyword: #cc99cd;
+    --tok-string: #7ec699;
+    --tok-number: #f08d49;
+    --tok-function: #f8c555;
+    --tok-variable: #7ec699;
+    --tok-operator: #67cdcc;
   }
 }
 
+html { background: var(--bg); }
 body {
   margin: 0;
-  padding: 32px 40px 64px;
+  padding: 80px 24px 30vh;
   color: var(--fg);
-  font: 16px/1.6 -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 16px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
+::selection { background: var(--selection); }
 
-article { max-width: 860px; margin: 0 auto; word-wrap: break-word; }
+/* Notion's default page width */
+article { max-width: 708px; margin: 0 auto; word-wrap: break-word; }
 article > :first-child { margin-top: 0; }
 
-h1, h2, h3, h4, h5, h6 { margin: 1.5em 0 .5em; line-height: 1.25; font-weight: 600; }
-h1, h2 { padding-bottom: .3em; border-bottom: 1px solid var(--border); }
-h1 { font-size: 2em; }
-h2 { font-size: 1.5em; }
+/* Notion pads every block 3px and spaces blocks 1px apart. */
+p { margin: 1px 0; padding: 3px 2px; }
+
+h1, h2, h3, h4, h5, h6 { margin: 1em 0 1px; padding: 3px 2px; font-weight: 600; line-height: 1.3; }
+h1 { font-size: 1.875em; margin-top: 1.08em; }
+h2 { font-size: 1.5em; margin-top: 1.1em; }
 h3 { font-size: 1.25em; }
-h6 { color: var(--muted); }
+h4 { font-size: 1.15em; }
+h5, h6 { font-size: 1em; }
+/* A leading # heading is the page title. */
+article > h1:first-child { font-size: 2.5em; font-weight: 700; line-height: 1.2; margin-bottom: 20px; }
 
-p, ul, ol, blockquote, pre, table, details { margin: 0 0 1em; }
-ul, ol { padding-left: 2em; }
-li + li, li > ul, li > ol { margin-top: .25em; }
+strong, b { font-weight: 600; }
+
+a { color: inherit; text-decoration: none; border-bottom: 0.05em solid var(--link-line); opacity: 0.7; transition: opacity 100ms ease-in, border-color 100ms ease-in; }
+a:hover { opacity: 1; border-color: var(--fg); }
+a:has(img) { border: 0; opacity: 1; }
+
+ul, ol { margin: 1px 0; padding-left: 1.7em; }
+ol { padding-left: 1.6em; }
+li { padding: 3px 0 3px 0.1em; }
+ol > li { padding-left: 0.2em; }
+li > p { margin: 0; padding: 0; }
+/* Nested lists add no space of their own, so every item is spaced alike. */
+li > ul, li > ol { margin: 0; }
+li:has(> ul, > ol) { padding-bottom: 0; }
+ol ol { list-style-type: lower-alpha; }
+ol ol ol { list-style-type: lower-roman; }
+
+/* To-dos: Notion's square checkbox; checked items fade and strike through. */
 li:has(> input[type="checkbox"]) { list-style: none; }
-li > input[type="checkbox"] { margin: 0 .4em 0 -1.4em; }
+li > input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 -1.5em;
+  vertical-align: -3px;
+  border: 1.5px solid currentColor;
+}
+li > input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background: var(--accent) center / 16px no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='white' d='M6.71429 12.2852L14 4.9995L12.7143 3.71436L6.71429 9.71378L3.28571 6.2831L2 7.57092L6.71429 12.2852Z'/%3E%3C/svg%3E");
+}
+li:has(> input[type="checkbox"]:checked) { color: var(--fg-done); text-decoration: line-through; }
 
-a { color: var(--link); text-decoration: none; }
-a:hover { text-decoration: underline; }
+blockquote { margin: 6px 0; padding: 0.2em 0.9em; border-left: 3px solid currentColor; font-size: 1.2em; }
+blockquote > p { padding-left: 0; padding-right: 0; }
 
-pre, code, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-code { padding: .2em .4em; border-radius: 6px; background: var(--subtle); font-size: .875em; }
-pre { padding: 16px; overflow: auto; border-radius: 6px; background: var(--subtle); line-height: 1.45; }
-pre code { padding: 0; background: none; }
-pre code.hljs { padding: 0; color: inherit; background: none; } /* keep our code block box; take only the theme's token colors */
+code, pre { font-family: var(--mono); }
+code { padding: 0.2em 0.4em; border-radius: 3px; color: var(--inline-code); background: var(--bg-inline-code); font-size: 85%; }
 
-blockquote { margin-left: 0; padding: 0 1em; color: var(--muted); border-left: .25em solid var(--border); }
+/* Code blocks, with the language at the top left as in Notion */
+pre {
+  position: relative;
+  margin: 4px 0;
+  padding: 34px 16px 32px 32px;
+  overflow: auto;
+  border-radius: 3px;
+  background: var(--bg-code);
+  font-size: 85%;
+  line-height: 1.5;
+  tab-size: 2;
+}
+pre code { padding: 0; border-radius: 0; color: inherit; background: none; font-size: 100%; }
+pre[data-language]::before {
+  content: attr(data-language);
+  position: absolute;
+  top: 8px;
+  left: 32px;
+  color: var(--fg-faint);
+  font: 12px/1.5 var(--sans);
+}
 
-table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; }
-th, td { padding: 6px 13px; border: 1px solid var(--border); }
-th { font-weight: 600; }
-tr:nth-child(2n) { background: var(--subtle); }
+.hljs-comment, .hljs-quote { color: var(--tok-comment); }
+.hljs-punctuation { color: var(--tok-punctuation); }
+.hljs-keyword, .hljs-meta, .hljs-selector-tag, .hljs-doctag, .hljs-variable.language_ { color: var(--tok-keyword); }
+.hljs-string, .hljs-built_in, .hljs-addition, .hljs-selector-class, .hljs-selector-id, .hljs-selector-attr,
+.language-html .hljs-attr, .language-xml .hljs-attr { color: var(--tok-string); }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-attr, .hljs-attribute, .hljs-property, .hljs-tag, .hljs-name,
+.hljs-deletion { color: var(--tok-number); }
+.hljs-title, .hljs-type, .hljs-section { color: var(--tok-function); }
+.hljs-variable, .hljs-template-variable, .hljs-regexp { color: var(--tok-variable); }
+.hljs-operator { color: var(--tok-operator); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
 
+/* Simple tables */
+table { display: block; width: max-content; max-width: 100%; margin: 4px 0; overflow: auto; border-collapse: collapse; font-size: 14px; }
+th, td { padding: 7px 9px; border: 1px solid var(--border); line-height: 1.5; text-align: left; vertical-align: top; }
+th { font-weight: normal; background: var(--bg-code); }
+
+hr { height: 0; margin: 6px 0; border: 0; border-bottom: 1px solid var(--divider); }
 img { max-width: 100%; }
-hr { height: .25em; margin: 24px 0; border: 0; background: var(--border); }
 
 .math { overflow-x: auto; overflow-y: hidden; }
 
-::highlight(find) { background-color: #fff3a8; color: #1f2328; }
-::highlight(find-current) { background-color: #ffc83d; color: #1f2328; }
-
-@media (prefers-color-scheme: dark) {
-  ::highlight(find) { background-color: #5c4a0e; color: #e6edf3; }
-  ::highlight(find-current) { background-color: #e3b341; color: #1f2328; }
-}
+::highlight(find) { background-color: var(--find); color: var(--fg); }
+::highlight(find-current) { background-color: var(--find-current); color: rgb(55, 53, 47); }

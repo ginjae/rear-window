@@ -9,7 +9,8 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Opens `.md` and `.markdown` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
 - Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
-- Highlights code in fences that name a language, with GitHub's light and dark themes. About 35 common languages are bundled. Fences with no language or an unknown one stay plain.
+- Looks like a Notion page, in light and dark: Notion's colors, fonts, and page width, with its headings, to-do checkboxes, quotes, tables, and code blocks. A leading `# heading` becomes the page title.
+- Highlights code in fences that name a language and labels each block with the language, as Notion does. About 35 common languages are bundled. Fences with no language or an unknown one are labeled Plain Text.
 - Renders math with KaTeX, offline:
   - Inline: `$e^{i\pi} + 1 = 0$` or `\(x^2\)`
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
@@ -44,10 +45,10 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
 | `Resources/index.html` | The page every window loads once |
 | `Resources/render.js` | `render()` and `find()`, plus math and code-highlighting hooks for marked |
-| `Resources/style.css` | Page styles, edited like any web page |
+| `Resources/style.css` | The Notion-style page and code colors, edited like any web page |
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
-| `Resources/highlight/` | highlight.js 11.12.0 (common languages) and its GitHub light and dark themes |
+| `Resources/highlight/` | highlight.js 11.12.0 (common languages) |
 | `Info.plist` | Registers Rear Window as a viewer for `net.daringfireball.markdown` |
 
 Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the Markdown file, so relative links and images resolve beside it. The web view can read any local file, so documents can show images from anywhere on disk.
@@ -55,6 +56,8 @@ Each window's web view loads `index.html` from the app bundle once. `Viewer` rea
 `Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
 
 render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
+
+style.css takes its light values from Notion's own CSS, as used in its HTML export and reproduced by [react-notion-x](https://github.com/NotionX/react-notion-x). Its dark values follow Notion's current dark theme (`#191919`). Code colors use Prism's default light theme, the closest match found for Notion's light code blocks, and Prism's Tomorrow Night in dark mode.
 
 To update the libraries:
 
@@ -68,8 +71,6 @@ for f in Resources/katex/fonts/*.woff2; do curl -fL -o "$f" "$K/fonts/$(basename
 
 H=https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@<version>
 curl -fL -o Resources/highlight/highlight.min.js $H/highlight.min.js
-curl -fL -o Resources/highlight/github.min.css $H/styles/github.min.css
-curl -fL -o Resources/highlight/github-dark.min.css $H/styles/github-dark.min.css
 ```
 
 If a KaTeX release adds or renames fonts, download the new ones too.
