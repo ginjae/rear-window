@@ -52,7 +52,10 @@ func zoomed(_ zoom: Double, by step: Double) -> Double {
 /// A file the app shows, read-only. The window reads and watches the file itself (see Viewer),
 /// so this type only tells DocumentGroup which files it opens.
 struct ViewedFile: FileDocument {
-    static let readableContentTypes = [UTType(importedAs: "net.daringfireball.markdown"), .commaSeparatedText, .tabSeparatedText, .plainText]
+    static let readableContentTypes = [
+        UTType(importedAs: "net.daringfireball.markdown"), .commaSeparatedText, .tabSeparatedText, .json,
+        UTType(importedAs: "public.ndjson"), UTType(importedAs: "org.jsonlines.jsonl"), .plainText,
+    ]
 
     init(configuration: ReadConfiguration) throws {}
 
@@ -63,13 +66,15 @@ struct ViewedFile: FileDocument {
 
 /// The kinds of file the page shows, by the names render.js gives them. Other text shows as Markdown.
 enum Format: String {
-    case markdown, csv, tsv
+    case markdown, csv, tsv, json, jsonl
 
     init?(_ url: URL) {
         switch url.pathExtension.lowercased() {
         case "md", "markdown", "mdown", "mkd": self = .markdown
         case "csv": self = .csv
         case "tsv": self = .tsv
+        case "json", "geojson": self = .json
+        case "jsonl", "ndjson": self = .jsonl
         default: return nil
         }
     }

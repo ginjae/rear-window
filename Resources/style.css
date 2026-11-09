@@ -18,6 +18,8 @@
   --selection: rgba(193, 220, 247, 0.99);
   --find: #fff3a8;
   --find-current: #ffc83d;
+  --red: #eb5757;
+  --red-bg: rgba(235, 87, 87, 0.1);
 
   /* Code tokens: Prism's default light theme, the closest match found for Notion's light code blocks. */
   --tok-comment: slategray;
@@ -47,6 +49,8 @@
     --link-line: rgba(255, 255, 255, 0.4);
     --find: #5c4a0e;
     --find-current: #e3b341;
+    --red: rgb(255, 115, 105);
+    --red-bg: rgba(255, 115, 105, 0.15);
 
     /* Prism's Tomorrow Night theme, standing in for Notion's dark code colors. */
     --tok-comment: #999;
@@ -235,11 +239,33 @@ body[data-view="table"] article { width: max-content; min-width: 100%; }
 .sheet thead th { position: sticky; top: 0; z-index: 1; color: var(--fg-faint); background: var(--bg); font-weight: 500; cursor: default; }
 .sheet th[aria-sort="ascending"]::after { content: " ↑"; }
 .sheet th[aria-sort="descending"]::after { content: " ↓"; }
-.sheet .number { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 /* Row numbers are generated content, so find and copying pass over them. */
-.sheet .n { position: sticky; left: 0; min-width: 2em; color: var(--fg-faint); background: var(--bg); text-align: right; font-variant-numeric: tabular-nums; }
-.sheet td.n::before { content: attr(data-n); }
-.sheet thead .n { z-index: 2; }
+.sheet .row-number { position: sticky; left: 0; min-width: 2em; color: var(--fg-faint); background: var(--bg); text-align: right; font-variant-numeric: tabular-nums; }
+.sheet td.row-number::before { content: attr(data-n); }
+.sheet thead .row-number { z-index: 2; }
+
+/* JSON as a tree: keys, then values in the code colors. Each level indents by a toggle's width, and a
+   row without a toggle lines up with the keys of rows that have one. */
+.tree { font: 13px/1.6 var(--mono); }
+.tree details { margin: 0; padding: 0 0 0 1.4em; }
+.tree .row { padding-left: 1.4em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tree .colon, .tree .punctuation { color: var(--fg-faint); }
+.tree .string { color: var(--tok-string); }
+.tree .number { color: var(--tok-number); }
+.tree .boolean, .tree .null, .sheet .boolean, .sheet .null { color: var(--tok-keyword); }
+/* How much a folded object or array holds, and array indices and line numbers: generated content,
+   so find and copying pass over them. */
+.tree .size::after { content: attr(data-size); color: var(--fg-faint); font: 12px var(--sans); }
+.tree .index::before { content: attr(data-index); margin-right: 1ch; color: var(--fg-faint); }
+/* In a table cell, a nested object or array folds under its size. */
+.sheet .tree { font-size: 12px; }
+.sheet .tree > details { padding-left: 1.4em; }
+
+/* Text that isn't valid JSON */
+p.problem { margin: 0 0 16px; padding: 8px 12px; border-radius: 4px; color: var(--red); background: var(--red-bg); font-size: 14px; }
+mark.problem { color: inherit; background: var(--red-bg); box-shadow: 0 2px 0 var(--red); }
+.tree .problem, .sheet .problem { color: var(--red); }
 
 /* The file as written */
 pre.source { margin: 0; padding: 0; overflow: visible; background: none; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }

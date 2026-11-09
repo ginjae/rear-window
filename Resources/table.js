@@ -6,18 +6,21 @@ formats.tsv = (text) => delimited(text, "\t");
 function delimited(text, delimiter) {
   const [header = [], ...rows] = parseDelimited(text, delimiter);
   const width = rows.reduce((n, row) => Math.max(n, row.length), header.length);
-  const columns = Array.from({ length: width }, (_, c) => header[c] ?? "");
-  // A column whose every value is a number sorts as numbers; any other sorts as text.
-  const numeric = columns.map((_, c) => rows.some((row) => row[c]) && rows.every((row) => !row[c] || NUMBER.test(row[c])));
-  const key = (value, c) => (!value ? undefined : numeric[c] ? Number(value.replace(/[,%\s]/g, "")) : value);
   return {
     summary: `${count(rows.length, "row")}, ${count(width, "column")}`,
     views: {
-      table: () => showTable(columns, rows.map((row, i) => ({ n: i + 1, cells: row.map((value, c) => [escapeHTML(value), key(value, c), value]) }))),
+      table: () => showTable(Array.from({ length: width }, (_, c) => header[c] ?? ""), rows.map((cells, i) => ({ n: i + 1, cells })), delimitedField),
       source: () => showSource(text),
     },
   };
 }
+
+// How the table shows a field, and sorts by it: a field that reads as a number sorts as one.
+const delimitedField = {
+  html: (value) => (value ? escapeHTML(value) : ""),
+  key: (value) => (!value ? undefined : NUMBER.test(value) ? Number(value.replace(/[,%\s]/g, "")) : value),
+  text: (value) => value ?? "",
+};
 
 // 42, -3.5, 1,234,567, 1e-9, 12%
 const NUMBER = /^\s*[-+]?(?=[.\d])(?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?%?\s*$/;
@@ -72,84 +75,51 @@ function parseDelimited(text, delimiter) {
   return rows;
 }
 
-// The table on screen. columns: their names. rows: { n, cells }, where n labels the row and each cell
-// is [html, key, text]: key is what it sorts by, a number or text, or undefined for an empty cell;
-// text is what the html shows.
+// The table on screen. columns: their names. rows: { n, cells }, where n labels the row. cell says how
+// to show a cell's value: html(value), text(value) for what that html shows, and key(value) to sort
+// by: a number, text, or undefined for an empty cell. A column whose every key is a number sorts as
+// numbers and lines up on the right. Rows are made as they're drawn (see drawPaged).
 let sheet = null;
 let sorting = null; // [column, 1 or -1] while sorted; kept when the file reloads
 
-// A big table is drawn this many rows at a time, more as you scroll down or find text further on:
-// the browser takes seconds to lay out a hundred thousand rows.
-const PAGE = 1000;
-
-function showTable(columns, rows) {
-  const numeric = columns.map((_, c) => {
-    const keys = rows.map((row) => row.cells[c]?.[1]).filter((key) => key !== undefined);
-    return keys.length > 0 && keys.every((key) => typeof key === "number");
-  });
-  const cell = (c) => (numeric[c] ? '<td class="number">' : "<td>");
-  for (const row of rows)
-    row.html = `<tr><td class="n" data-n="${row.n}"></td>${columns.map((_, c) => cell(c) + (row.cells[c]?.[0] ?? "") + "</td>").join("")}</tr>`;
-  const head = columns.map((name, c) => `<th data-column="${c}"${numeric[c] ? ' class="number"' : ""}>${escapeHTML(name)}</th>`);
-  content.innerHTML = `<table class="sheet"><thead><tr><th class="n"></th>${head.join("")}</tr></thead><tbody></tbody></table>`;
-  sheet = { rows, numeric, order: rows, drawn: 0 };
+function showTable(columns, rows, cell) {
+  const keys = columns.map((_, c) => rows.map((row) => cell.key(row.cells[c])));
+  const numeric = keys.map((column) => column.some((key) => key !== undefined) && column.every((key) => key === undefined || typeof key === "number"));
+  const head = columns.map((name, c) => `<th data-column="${c}"${numeric[c] ? ' class="numeric"' : ""}>${escapeHTML(name)}</th>`);
+  content.innerHTML = `<table class="sheet"><thead><tr><th class="row-number"></th>${head.join("")}</tr></thead><tbody></tbody></table>`;
+  sheet = { columns, rows, cell, keys, numeric };
   if (sorting?.[0] >= columns.length) sorting = null;
   sortRows();
-  undrawn = { count: (needle) => undrawnRows().reduce((n, row) => n + occurrences(row, needle).length, 0), reveal };
 }
 
 // Fills the table body in file order, or sorted by the chosen column with empty cells last.
 function sortRows() {
-  sheet.order = [...sheet.rows];
+  const { columns, rows, cell, keys, numeric } = sheet;
+  const order = rows.map((_, i) => i);
   if (sorting) {
     const [c, direction] = sorting, collator = new Intl.Collator(undefined, { numeric: true });
-    sheet.order.sort((a, b) => {
-      const x = a.cells[c]?.[1], y = b.cells[c]?.[1];
+    order.sort((a, b) => {
+      const x = keys[c][a], y = keys[c][b];
       if (x === undefined || y === undefined) return (x === undefined) - (y === undefined);
-      return direction * (sheet.numeric[c] ? x - y : collator.compare(String(x), String(y)));
+      return direction * (numeric[c] ? x - y : collator.compare(String(x), String(y)));
     });
   }
-  content.querySelector(".sheet tbody").replaceChildren();
-  sheet.drawn = 0;
-  drawRows(PAGE);
+  const body = content.querySelector(".sheet tbody");
+  body.replaceChildren();
+  drawPaged(body, {
+    length: rows.length,
+    html: (i) => {
+      const row = rows[order[i]];
+      return `<tr><td class="row-number" data-n="${row.n}"></td>${columns.map((_, c) => (numeric[c] ? '<td class="numeric">' : "<td>") + cell.html(row.cells[c]) + "</td>").join("")}</tr>`;
+    },
+    text: (i) => columns.map((_, c) => cell.text(rows[order[i]].cells[c])).join("\n"), // cells apart, as search() has them
+  });
   for (const th of content.querySelectorAll(".sheet th[data-column]")) {
     const sorted = sorting?.[0] === Number(th.dataset.column);
     if (sorted) th.setAttribute("aria-sort", sorting[1] > 0 ? "ascending" : "descending");
     else th.removeAttribute("aria-sort");
   }
 }
-
-function drawRows(upTo) {
-  const rows = sheet.order.slice(sheet.drawn, upTo);
-  content.querySelector(".sheet tbody").insertAdjacentHTML("beforeend", rows.map((row) => row.html).join(""));
-  sheet.drawn += rows.length;
-}
-
-const undrawnRows = () => (sheet && document.contains(content.querySelector(".sheet")) ? sheet.order.slice(sheet.drawn) : []);
-
-// Where the lowercased needle occurs in a row's text, as find counts them: one after another, not overlapping.
-function occurrences(row, needle) {
-  row.lower ??= row.cells.map((cell) => cell[2] ?? "").join("\n").toLowerCase(); // cells apart, as search() has them
-  const found = [];
-  for (let i = row.lower.indexOf(needle); i >= 0; i = row.lower.indexOf(needle, i + needle.length)) found.push(i);
-  return found;
-}
-
-// Draws the rows through the one holding the k-th match not yet drawn.
-function reveal(needle, k) {
-  for (const [i, row] of undrawnRows().entries()) {
-    k -= occurrences(row, needle).length;
-    if (k < 0) return drawRows(sheet.drawn + i + 1);
-  }
-}
-
-// Draws the next rows as the end of the table comes near.
-addEventListener("scroll", () => {
-  if (undrawnRows().length && scrollY + innerHeight * 2 > document.documentElement.scrollHeight) {
-    drawRows(sheet.drawn + PAGE);
-    refreshFind();
-  }
-});
 
 // Clicking a column's name sorts by it, ascending, then descending, then back to file order.
 content.addEventListener("click", (e) => {

@@ -34,6 +34,20 @@
       <key>LSItemContentTypes</key>
       <array><string>public.tab-separated-values-text</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>JSON Document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.json</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>JSON Lines Document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>org.jsonlines.jsonl</string><string>public.ndjson</string></array>
+    </dict>
   </array>
   <key>UTImportedTypeDeclarations</key>
   <array>
@@ -48,6 +62,33 @@
         <array><string>md</string><string>markdown</string><string>mdown</string><string>mkd</string></array>
         <key>public.mime-type</key>
         <array><string>text/markdown</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.jsonlines.jsonl</string>
+      <key>UTTypeDescription</key><string>JSON Lines Document</string>
+      <key>UTTypeConformsTo</key>
+      <array><string>public.text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>jsonl</string></array>
+        <key>public.mime-type</key>
+        <array><string>application/jsonl</string></array>
+      </dict>
+    </dict>
+    <!-- Newer versions of macOS declare it too; theirs wins there. -->
+    <dict>
+      <key>UTTypeIdentifier</key><string>public.ndjson</string>
+      <key>UTTypeDescription</key><string>Newline-Delimited JSON</string>
+      <key>UTTypeConformsTo</key>
+      <array><string>public.text</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>ndjson</string></array>
+        <key>public.mime-type</key>
+        <array><string>application/x-ndjson</string></array>
       </dict>
     </dict>
   </array>
