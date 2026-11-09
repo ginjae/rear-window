@@ -10,7 +10,25 @@ struct RearWindowApp: App {
                 .frame(minWidth: 480, minHeight: 360)
         }
         .defaultSize(width: 860, height: 960)
+        .commands { ViewerCommands() }
     }
+}
+
+/// View menu zoom. The zoom level is shared by every window and remembered between launches.
+struct ViewerCommands: Commands {
+    @AppStorage("zoom") private var zoom = 1.0
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Actual Size") { zoom = 1 }.keyboardShortcut("0")
+            Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("+")
+            Button("Zoom Out") { zoom = zoomed(zoom, by: -0.1) }.keyboardShortcut("-")
+        }
+    }
+}
+
+func zoomed(_ zoom: Double, by step: Double) -> Double {
+    min(3, max(0.5, ((zoom + step) * 10).rounded() / 10))
 }
 
 /// A read-only Markdown document. The window reads and watches the file itself (see Viewer),
@@ -29,10 +47,16 @@ struct MarkdownFile: FileDocument {
 struct ViewerWindow: View {
     let fileURL: URL?
     @StateObject private var viewer = Viewer()
+    @AppStorage("zoom") private var zoom = 1.0
 
     var body: some View {
         WebView(webView: viewer.webView)
             .onChange(of: fileURL, initial: true) { viewer.fileURL = fileURL }
+            .onChange(of: zoom, initial: true) { viewer.webView.pageZoom = zoom }
+            .background {
+                // The menu shows ⌘+ (Shift-=); this also accepts plain ⌘=, which is what most people press.
+                Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("=").opacity(0).accessibilityHidden(true)
+            }
     }
 }
 
