@@ -14,11 +14,21 @@ struct RearWindowApp: App {
     }
 }
 
-/// View menu zoom. The zoom level is shared by every window and remembered between launches.
+/// Edit ▸ Find for the frontmost window, and View menu zoom. The zoom level is shared by
+/// every window and remembered between launches.
 struct ViewerCommands: Commands {
     @AppStorage("zoom") private var zoom = 1.0
+    @FocusedObject private var viewer: Viewer?
 
     var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Menu("Find") {
+                Button("Find…") { viewer?.showFind() }.keyboardShortcut("f")
+                Button("Find Next") { viewer?.find() }.keyboardShortcut("g")
+                Button("Find Previous") { viewer?.find(backwards: true) }.keyboardShortcut("g", modifiers: [.command, .shift])
+            }
+            .disabled(viewer == nil)
+        }
         CommandGroup(after: .toolbar) {
             Button("Actual Size") { zoom = 1 }.keyboardShortcut("0")
             Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("+")
@@ -43,7 +53,7 @@ struct MarkdownFile: FileDocument {
     }
 }
 
-/// One document window.
+/// One document window: the page, plus a find bar while searching.
 struct ViewerWindow: View {
     let fileURL: URL?
     @StateObject private var viewer = Viewer()
@@ -51,12 +61,44 @@ struct ViewerWindow: View {
 
     var body: some View {
         WebView(webView: viewer.webView)
+            .overlay(alignment: .topTrailing) { if viewer.finding { FindBar(viewer: viewer) } }
+            .focusedSceneObject(viewer)
             .onChange(of: fileURL, initial: true) { viewer.fileURL = fileURL }
             .onChange(of: zoom, initial: true) { viewer.webView.pageZoom = zoom }
             .background {
                 // The menu shows ⌘+ (Shift-=); this also accepts plain ⌘=, which is what most people press.
                 Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("=").opacity(0).accessibilityHidden(true)
             }
+    }
+}
+
+/// Floats over the page like Safari's: type to search, Return for the next match, Esc to close.
+struct FindBar: View {
+    @ObservedObject var viewer: Viewer
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Find", text: $viewer.query)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 200)
+                .focused($focused)
+                .onSubmit { viewer.find() }
+            Text(viewer.findStatus).foregroundStyle(.secondary).monospacedDigit()
+            Button { viewer.find(backwards: true) } label: { Image(systemName: "chevron.up") }
+                .help("Previous match")
+            Button { viewer.find() } label: { Image(systemName: "chevron.down") }
+                .help("Next match")
+            Button("Done") { viewer.finding = false }
+        }
+        .buttonStyle(.borderless)
+        .padding(10)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .shadow(radius: 3)
+        .padding(12)
+        .onChange(of: viewer.query) { viewer.find() }
+        .onChange(of: viewer.focusRequests, initial: true) { focused = true }
+        .onExitCommand { viewer.finding = false }
     }
 }
 
@@ -67,13 +109,19 @@ struct WebView: NSViewRepresentable {
 }
 
 /// Owns a window's web view: renders the file into Resources/index.html, renders it again
-/// whenever the file changes, and opens clicked links outside the viewer.
+/// whenever the file changes, searches it, and opens clicked links outside the viewer.
 @MainActor
 final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     private static let page = Bundle.main.url(forResource: "index", withExtension: "html")!
 
     let webView = WKWebView()
     var fileURL: URL? { didSet { if fileURL != oldValue { watch(); render() } } }
+    @Published var finding = false {
+        didSet { if !finding { query = ""; find() } } // an empty query clears the highlights and the count
+    }
+    @Published var query = ""
+    @Published private(set) var findStatus = ""
+    @Published private(set) var focusRequests = 0
     private var loaded = false
     private var pending: Task<Void, Error>?
     private nonisolated(unsafe) var watcher: DispatchSourceFileSystemObject?
@@ -86,6 +134,22 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     deinit { watcher?.cancel() }
+
+    func showFind() {
+        finding = true
+        focusRequests += 1 // ⌘F again moves focus back to the field
+    }
+
+    /// Moves to the next (or previous) match of `query`, highlighting all of them.
+    func find(backwards: Bool = false) {
+        let query = query
+        Task {
+            let result = try? await webView.callAsyncJavaScript(
+                "return find(query, backwards)", arguments: ["query": query, "backwards": backwards], contentWorld: .page)
+            guard let position = result as? [Int], position.count == 2 else { return }
+            findStatus = query.isEmpty ? "" : position[1] == 0 ? "No results" : "\(position[0]) of \(position[1])"
+        }
+    }
 
     private func render() {
         guard loaded, let fileURL, let data = try? Data(contentsOf: fileURL) else { return }

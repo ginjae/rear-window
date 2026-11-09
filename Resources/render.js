@@ -48,9 +48,66 @@ function render(markdown, base) {
   content.innerHTML = marked.parse(markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")); // drop YAML front matter
   for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
     h.id ||= h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+  if (findQuery) {
+    matches = search(findQuery);
+    current = Math.min(current, matches.length - 1);
+    paint();
+  }
   // Keep the reading position on re-render, again once images have their size.
   scrollTo(0, y);
   Promise.all([...content.querySelectorAll("img")].map((img) => img.decode().catch(() => {}))).then(() => scrollTo(0, y));
+}
+
+// Find in page: highlights every match and steps through them.
+// Returns [position, count], where position is 1-based and 0 when nothing matches.
+let findQuery = "", matches = [], current = -1;
+
+function find(query, backwards) {
+  if (query !== findQuery) {
+    findQuery = query;
+    matches = search(query);
+    current = -1;
+  }
+  const n = matches.length;
+  if (n) current = current < 0 ? (backwards ? n - 1 : 0) : (current + (backwards ? n - 1 : 1)) % n;
+  paint();
+  const rect = matches[current]?.getBoundingClientRect();
+  if (rect) scrollBy(0, rect.top - innerHeight / 3);
+  return [current + 1, n];
+}
+
+// Case-insensitive search over the page text. Matches may span elements, as in "foo **bar**".
+function search(query) {
+  if (!query) return [];
+  const nodes = []; // [text node, offset of its first character in text]
+  let text = "";
+  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
+    // KaTeX keeps a hidden MathML copy of every formula; search only what's on screen.
+    acceptNode: (node) => (node.parentElement.closest(".katex-mathml") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  while (walker.nextNode()) {
+    nodes.push([walker.currentNode, text.length]);
+    text += walker.currentNode.data;
+  }
+  const at = (offset) => {
+    let i = nodes.length - 1;
+    while (nodes[i][1] > offset) i--;
+    return [nodes[i][0], offset - nodes[i][1]];
+  };
+  const haystack = text.toLowerCase(), needle = query.toLowerCase(), found = [];
+  for (let i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length)) {
+    const range = new Range();
+    range.setStart(...at(i));
+    range.setEnd(...at(i + needle.length));
+    found.push(range);
+  }
+  return found;
+}
+
+function paint() {
+  CSS.highlights?.clear(); // dropping the old highlights first makes WebKit repaint ranges that no longer match
+  CSS.highlights?.set("find", new Highlight(...matches));
+  CSS.highlights?.set("find-current", new Highlight(...matches.slice(current, current + 1)));
 }
 
 // <base> points #links at the .md file, so scroll within the page instead.

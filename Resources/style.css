@@ -59,3 +59,11 @@ img { max-width: 100%; }
 hr { height: .25em; margin: 24px 0; border: 0; background: var(--border); }
 
 .math { overflow-x: auto; overflow-y: hidden; }
+
+::highlight(find) { background-color: #fff3a8; color: #1f2328; }
+::highlight(find-current) { background-color: #ffc83d; color: #1f2328; }
+
+@media (prefers-color-scheme: dark) {
+  ::highlight(find) { background-color: #5c4a0e; color: #e6edf3; }
+  ::highlight(find-current) { background-color: #e3b341; color: #1f2328; }
+}
