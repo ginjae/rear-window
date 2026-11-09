@@ -1,5 +1,7 @@
 // Turns the Markdown passed to render() into HTML inside #content.
-// Loaded after marked.js and katex.min.js; the page then calls render(markdown).
+// Loaded by index.html after marked.js and katex.min.js; Viewer.swift calls render() on load and on every change.
+
+const content = document.getElementById("content");
 
 const tex = (source, displayMode) => katex.renderToString(source, { displayMode, throwOnError: false });
 const displayMath = (source) => `<div class="math">${tex(source, true)}</div>\n`;
@@ -39,11 +41,16 @@ marked.use({
   },
 });
 
-function render(markdown) {
-  const content = document.getElementById("content");
+// base is the Markdown file's URL, so relative links and images resolve next to it.
+function render(markdown, base) {
+  document.querySelector("base").href = base;
+  const y = scrollY;
   content.innerHTML = marked.parse(markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")); // drop YAML front matter
   for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
     h.id ||= h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+  // Keep the reading position on re-render, again once images have their size.
+  scrollTo(0, y);
+  Promise.all([...content.querySelectorAll("img")].map((img) => img.decode().catch(() => {}))).then(() => scrollTo(0, y));
 }
 
 // <base> points #links at the .md file, so scroll within the page instead.
