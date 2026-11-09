@@ -6,6 +6,10 @@ const content = document.getElementById("content");
 const tex = (texSource, displayMode) => katex.renderToString(texSource, { displayMode, throwOnError: false });
 const displayMath = (texSource) => `<div class="math">${tex(texSource, true)}</div>\n`;
 
+// CommonMark won't close `**` between punctuation and a letter, as in `**'구절'**의` or `**용어(term)**을`;
+// this lets bold, italics and strikethrough work next to Korean, Chinese and Japanese text.
+marked.use(markedCjkFriendly());
+
 // Math is tokenized before Markdown so `_`, `*` and `\` inside it stay as written.
 marked.use({
   extensions: [

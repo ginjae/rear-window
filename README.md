@@ -11,6 +11,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Opens `.md` and `.markdown` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
 - Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
+- Closes bold, italics, and strikethrough next to Korean, Chinese, and Japanese text, as in `**'구절'**의` or `**용어(term)**을`, which strict CommonMark leaves unformatted.
 - Looks like a Notion page, in light and dark: Notion's colors, fonts, and page width, with its headings, to-do checkboxes, quotes, tables, and code blocks. A leading `# heading` becomes the page title.
 - Uses Liquid Glass on macOS 26 and later. The toolbar's zoom buttons and search field are glass, and the page scrolls under the toolbar. On macOS 14 and 15 the toolbar is standard.
 - Highlights code in fences that name a language and labels each block with the language, as Notion does. About 35 common languages are bundled. Fences with no language or an unknown one are labeled Plain Text.
@@ -52,6 +53,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | `Resources/render.js` | `render()`, `find()`, and copying as Markdown, plus math and code-highlighting hooks for marked |
 | `Resources/style.css` | The Notion-style page and code colors, edited like any web page |
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
+| `Resources/marked-cjk-friendly.js` | [marked-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) 0.1.3, its closing `export` turned into a global for a classic `<script>` |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
 | `Resources/highlight/` | highlight.js 11.12.0 (common languages) |
 | `Resources/AppIcon.png` | The app icon: a 1024 px tile on Apple's icon grid, cut from `AppIcon-source.png`. `bundle.sh` turns it into `AppIcon.icns` and leaves both PNGs out of the app |
@@ -69,6 +71,9 @@ To update the libraries:
 
 ```bash
 curl -fL -o Resources/marked.js https://cdn.jsdelivr.net/npm/marked@<version>/lib/marked.umd.js
+curl -fL https://cdn.jsdelivr.net/npm/marked-cjk-friendly@<version>/dist/index.js \
+  | sed 's/^export { markedCjkFriendly as default };$/globalThis.markedCjkFriendly = markedCjkFriendly;/' \
+  > Resources/marked-cjk-friendly.js   # then restore the two-line header comment
 
 K=https://cdn.jsdelivr.net/npm/katex@<version>/dist
 curl -fL -o Resources/katex/katex.min.js $K/katex.min.js
