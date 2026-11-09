@@ -15,7 +15,18 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release "${SDK_FLAGS[@]}" --show-bin-path)/RearWindow" "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
-cp -R Resources/ "$APP/Contents/Resources/"
+# 아이콘 원본 PNG 는 앱에 넣지 않는다 (아래에서 AppIcon.icns 로 만든다).
+rsync -a --exclude "AppIcon*.png" Resources/ "$APP/Contents/Resources/"
+
+# 앱 아이콘: Resources/AppIcon.png (1024px, Apple 아이콘 그리드) 로 크기별 이미지를 만들어 AppIcon.icns 로 묶는다.
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$(dirname "$ICONSET")"
 codesign --force --sign - "$APP"
 
 LINKED_SDK="$(otool -l "$APP/Contents/MacOS/RearWindow" | awk '$1 == "sdk" { print $2; exit }')"

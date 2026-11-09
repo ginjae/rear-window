@@ -1,6 +1,8 @@
+<img src="Resources/AppIcon.png" width="128" alt="Rear Window app icon: a folded page seen through a pane of frosted glass">
+
 # Rear Window
 
-A tiny, read-only Markdown viewer for macOS: about 200 lines of Swift, a 260-line render script, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 1.1 MB, most of it KaTeX.
+A tiny, read-only Markdown viewer for macOS: about 200 lines of Swift, a 260-line render script, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
 
@@ -52,6 +54,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
 | `Resources/highlight/` | highlight.js 11.12.0 (common languages) |
+| `Resources/AppIcon.png` | The app icon: a 1024 px tile on Apple's icon grid, cut from `AppIcon-source.png`. `bundle.sh` turns it into `AppIcon.icns` and leaves both PNGs out of the app |
 | `Info.plist` | Registers Rear Window as a viewer for `net.daringfireball.markdown` |
 
 Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the Markdown file, so relative links and images resolve beside it. On macOS 26 and later the web view extends under the toolbar, and `obscuredContentInsets` tells it how much the toolbar covers, so the page starts below the toolbar and scrolls beneath it. The web view can read any local file, so documents can show images from anywhere on disk.
