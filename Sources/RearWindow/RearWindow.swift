@@ -27,16 +27,13 @@ struct MarkdownFile: FileDocument {
     }
 }
 
-/// Renders Markdown in a WKWebView with the bundled marked.js parser.
+/// Renders Markdown in a WKWebView with the bundled marked.js parser and KaTeX (see Resources/render.js).
 struct MarkdownView: NSViewRepresentable {
     let markdown: String
     let fileURL: URL?
 
     func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.userContentController.addUserScript(
-            WKUserScript(source: Self.resource("marked.js"), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = WKWebView()
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground") // show the window background, no white flash in dark mode
         return view
@@ -65,24 +62,20 @@ struct MarkdownView: NSViewRepresentable {
         <meta name="color-scheme" content="light dark">
         <base href="\(fileURL?.absoluteString ?? "")">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-\(nonce)'; \
-        style-src 'unsafe-inline'; img-src * data: file:; media-src * file:">
-        <style>\(Self.resource("style.css"))</style>
+        style-src 'unsafe-inline' file:; font-src file:; img-src * data: file:; media-src * file:">
+        <link rel="stylesheet" href="\(Self.resource("katex/katex.min.css"))">
+        <link rel="stylesheet" href="\(Self.resource("style.css"))">
         <article id="content"></article>
-        <script nonce="\(nonce)">
-          const md = \(source).replace(/^---\\r?\\n[\\s\\S]*?\\r?\\n---\\r?\\n/, ""); // drop YAML front matter
-          content.innerHTML = marked.parse(md);
-          for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
-            h.id ||= h.textContent.trim().toLowerCase().replace(/[^\\p{L}\\p{N}\\s_-]/gu, "").replace(/\\s/g, "-");
-          addEventListener("click", (e) => { // <base> points #links at the .md file, so scroll here instead
-            const a = e.target.closest('a[href^="#"]');
-            if (a) { e.preventDefault(); document.getElementById(decodeURIComponent(a.hash.slice(1)))?.scrollIntoView(); }
-          });
-        </script>
+        <script nonce="\(nonce)" src="\(Self.resource("marked.js"))"></script>
+        <script nonce="\(nonce)" src="\(Self.resource("katex/katex.min.js"))"></script>
+        <script nonce="\(nonce)" src="\(Self.resource("render.js"))"></script>
+        <script nonce="\(nonce)">render(\(source))</script>
         """
     }
 
-    private static func resource(_ name: String) -> String {
-        Bundle.main.url(forResource: name, withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+    /// Absolute URL of a bundled file. Absolute so <base href> doesn't redirect it next to the Markdown file.
+    private static func resource(_ path: String) -> String {
+        Bundle.main.resourceURL?.appendingPathComponent(path).absoluteString ?? ""
     }
 }
 

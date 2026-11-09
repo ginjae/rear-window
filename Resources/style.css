@@ -57,3 +57,5 @@ tr:nth-child(2n) { background: var(--subtle); }
 
 img { max-width: 100%; }
 hr { height: .25em; margin: 24px 0; border: 0; background: var(--border); }
+
+.math { overflow-x: auto; overflow-y: hidden; }
