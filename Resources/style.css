@@ -167,6 +167,8 @@ hr { height: 0; margin: 6px 0; border: 0; border-bottom: 1px solid var(--divider
 img { max-width: 100%; }
 
 .math { overflow-x: auto; overflow-y: hidden; }
+/* A formula selects as a whole; copying gives its TeX source (see render.js). */
+.katex { -webkit-user-select: all; user-select: all; }
 
 ::highlight(find) { background-color: var(--find); color: var(--fg); }
 ::highlight(find-current) { background-color: var(--find-current); color: rgb(55, 53, 47); }

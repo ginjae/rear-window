@@ -3,8 +3,8 @@
 
 const content = document.getElementById("content");
 
-const tex = (source, displayMode) => katex.renderToString(source, { displayMode, throwOnError: false });
-const displayMath = (source) => `<div class="math">${tex(source, true)}</div>\n`;
+const tex = (texSource, displayMode) => katex.renderToString(texSource, { displayMode, throwOnError: false });
+const displayMath = (texSource) => `<div class="math">${tex(texSource, true)}</div>\n`;
 
 // Math is tokenized before Markdown so `_`, `*` and `\` inside it stay as written.
 marked.use({
@@ -50,11 +50,27 @@ marked.use({
   },
 });
 
+// The Markdown on screen, with line endings normalized as marked does and front matter dropped.
+// Copying slices it (see the end of this file).
+let source = "";
+
 // base is the Markdown file's URL, so relative links and images resolve next to it.
 function render(markdown, base) {
   document.querySelector("base").href = base;
   const y = scrollY;
-  content.innerHTML = marked.parse(markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")); // drop YAML front matter
+  source = markdown.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "");
+  // Parse block by block so each block's elements can carry where the block sits in `source`.
+  // The blocks' raw text adds up to `source` exactly, and the HTML is the same as parsing it whole.
+  const page = document.createDocumentFragment();
+  let at = 0;
+  for (const token of marked.lexer(source)) {
+    const html = document.createElement("template");
+    html.innerHTML = marked.parser([token]);
+    for (const el of html.content.children) Object.assign(el.dataset, { start: at, end: at + token.raw.length });
+    page.append(html.content);
+    at += token.raw.length;
+  }
+  content.replaceChildren(page);
   for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
     h.id ||= h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
   if (findQuery) {
@@ -127,3 +143,116 @@ addEventListener("click", (e) => {
     document.getElementById(decodeURIComponent(a.hash.slice(1)))?.scrollIntoView();
   }
 });
+
+// Copying puts the Markdown behind the selection on the clipboard, exactly as the file has it, and
+// the selected HTML alongside for rich-text apps. Each end of the selection is traced back into its
+// block's source. Formatting the selection only partly covers (bold, links, inline code) is copied
+// whole so its syntax stays intact; so is any formula, and any table or code block the selection
+// runs into or out of.
+addEventListener("copy", (event) => {
+  const range = getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
+  const blocks = [...content.children].filter((block) => block.dataset.start && range?.intersectsNode(block));
+  if (!blocks.length || range.collapsed) return;
+  let start = edge(range, blocks[0], true);
+  const end = edge(range, blocks.at(-1), false);
+  // A selection over several lines that starts at the beginning of one takes along its "- ", "## " or "> ".
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  const lineBreak = source.indexOf("\n", start);
+  if (lineBreak >= 0 && lineBreak < end && /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|>[ \t]?|#{1,6}[ \t]+)*$/.test(source.slice(lineStart, start)))
+    start = lineStart;
+  if (end <= start) return; // nothing written to copy, like a lone image: leave it to the browser
+  const html = document.createElement("div");
+  html.append(range.cloneContents());
+  event.clipboardData.setData("text/plain", source.slice(start, end).replace(/\n+$/, ""));
+  event.clipboardData.setData("text/html", html.innerHTML);
+  event.preventDefault();
+});
+
+// Where one end of the selection falls in `source`, within `block`.
+function edge(range, block, isStart) {
+  const blockStart = Number(block.dataset.start), blockEnd = Number(block.dataset.end);
+  const [node, offset] = isStart ? [range.startContainer, range.startOffset] : [range.endContainer, range.endOffset];
+  const other = isStart ? range.endContainer : range.startContainer;
+  if (!block.contains(node)) {
+    // Selected from before the first block or past the last: take the file's ends too, which can
+    // hold what renders nothing, like link reference definitions.
+    const blocks = content.querySelectorAll(":scope > [data-start]");
+    if (isStart) return block === blocks[0] ? 0 : blockStart;
+    return block === blocks[blocks.length - 1] ? source.length : blockEnd;
+  }
+  if (block.matches(".math") || (block.matches("pre, table") && !block.contains(other))) return isStart ? blockStart : blockEnd;
+  const spots = trace(block);
+  let outer = null; // the outermost formatting this end is inside and the selection doesn't stay within
+  for (let el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement; el !== block; el = el.parentElement)
+    if (el.matches(".katex, strong, em, del, a, :not(pre) > code") && (el.matches(".katex") || !el.contains(other))) outer = el;
+  if (outer) {
+    const inside = spots.filter((spot) => outer.contains(spot.node));
+    return isStart ? opening(inside.at(0)?.from ?? blockStart) : closing(inside.at(-1)?.to ?? blockEnd, blockEnd);
+  }
+  // Otherwise the nearest visible character on the selected side of the point.
+  const point = document.createRange();
+  point.setStart(node, offset);
+  if (isStart) {
+    const spot = spots.find((s) => (s.node === node ? s.index >= offset : point.comparePoint(s.node, s.index) >= 0));
+    return spot?.from ?? blockEnd;
+  }
+  const spot = spots.findLast((s) => (s.node === node ? s.index < offset : point.comparePoint(s.node, s.index + 1) <= 0));
+  return spot?.to ?? blockStart;
+}
+
+// Matches the block's visible text against its Markdown character by character, skipping whatever
+// syntax the page doesn't show (`**`, `](url)`, list markers, `> `, escapes). Each formula is matched
+// by its TeX source as a unit. Returns the matched characters in page order: the text node (or
+// formula), the character's index in it, and the span [from, to) it came from in `source`.
+function trace(block) {
+  const blockEnd = Number(block.dataset.end), spots = [];
+  let at = Number(block.dataset.start);
+  (function walk(el) {
+    for (const node of el.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        // Skip the line breaks the HTML puts between tags; they'd match the wrong ones in the source.
+        if (!node.data.trim() && !node.parentElement.closest("pre")) continue;
+        for (let index = 0; index < node.data.length; index++) {
+          const from = source.indexOf(node.data[index], at);
+          if (from < 0 || from >= blockEnd) continue; // shown but not written, like an entity's character
+          spots.push({ node, index, from, to: from + 1 });
+          at = from + 1;
+        }
+      } else if (node.classList?.contains("katex")) {
+        const texSource = node.querySelector("annotation")?.textContent ?? "";
+        const from = source.indexOf(texSource, at);
+        if (from < 0 || from >= blockEnd) continue;
+        spots.push({ node, index: 0, from, to: from + texSource.length });
+        at = from + texSource.length;
+      } else if (node.nodeType === Node.ELEMENT_NODE) walk(node);
+    }
+  })(block);
+  return spots;
+}
+
+// Widen a span of formatted text to take in its syntax: `**`, `_`, `~~`, backticks, `[`, math delimiters.
+function opening(i) {
+  while (i > 0 && "*_~`$[<".includes(source[i - 1])) i--;
+  return source.startsWith("\\(", i - 2) || source.startsWith("\\[", i - 2) ? i - 2 : i;
+}
+
+// … and after it, including a link's `](url)` or `][ref]`.
+function closing(i, limit) {
+  for (;;) {
+    while (i < limit && "*_~`$>".includes(source[i])) i++;
+    if (source.startsWith("\\)", i) || source.startsWith("\\]", i)) i += 2;
+    else if (source[i] === "]") i = linkTail(i + 1, limit);
+    else return Math.min(i, limit);
+  }
+}
+
+// After a link's `]`: past `(url)` or `[ref]` if one follows.
+function linkTail(i, limit) {
+  const close = { "(": ")", "[": "]" }[source[i]];
+  if (!close) return i;
+  for (let depth = 0, j = i; j < limit; j++) {
+    if (source[j] === source[i]) depth++;
+    else if (source[j] === close && --depth === 0) return j + 1;
+  }
+  return i;
+}

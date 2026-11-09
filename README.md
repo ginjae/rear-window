@@ -1,6 +1,6 @@
 # Rear Window
 
-A tiny, read-only Markdown viewer for macOS: about 200 lines of Swift, a 130-line render script, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 1.1 MB, most of it KaTeX.
+A tiny, read-only Markdown viewer for macOS: about 200 lines of Swift, a 260-line render script, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 1.1 MB, most of it KaTeX.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
 
@@ -17,11 +17,13 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
   - `$5 and $10` stays plain text: an opening `$` must touch its content, and a closing `$` can't come right before a digit.
   - Invalid TeX shows in red with the error on hover.
+  - A formula selects as a whole.
 - Finds text with the search field in the toolbar:
   - Typing highlights every match, with a count such as "2 of 11" inside the field.
   - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** clears the field.
   - **⌘F** (**Edit ▸ Find**) moves to the field.
 - Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**, or the toolbar's zoom out, actual size, and zoom in buttons. Every window shares the zoom level, and it persists between launches.
+- Copies the Markdown behind the selection, exactly as the file has it: `**bold**`, links, list markers, `$…$` formulas and all. Formatting the selection only partly covers is copied whole, as is any formula, and any table or code block the selection runs into or out of. Rich-text apps get the formatted text instead.
 - Follows the system light or dark appearance.
 - Loads relative image paths and hides YAML front matter.
 - Gives every heading an anchor, so `[목차](#목차)` links work.
@@ -45,7 +47,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | --- | --- |
 | `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
 | `Resources/index.html` | The page every window loads once |
-| `Resources/render.js` | `render()` and `find()`, plus math and code-highlighting hooks for marked |
+| `Resources/render.js` | `render()`, `find()`, and copying as Markdown, plus math and code-highlighting hooks for marked |
 | `Resources/style.css` | The Notion-style page and code colors, edited like any web page |
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
@@ -56,7 +58,7 @@ Each window's web view loads `index.html` from the app bundle once. `Viewer` rea
 
 `Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
 
-render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
+render.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It parses the file block by block and marks each block's element with where the block sits in the source; the blocks' raw text adds up to the file exactly. On copy, each end of the selection is traced back into its block's source by matching the visible characters against the Markdown, skipping syntax the page doesn't show, and formulas by their TeX source. Find walks the page's text nodes, skipping the hidden MathML copy KaTeX keeps of each formula. It marks matches with the CSS Custom Highlight API, which never changes the page's DOM.
 
 style.css takes its light values from Notion's own CSS, as used in its HTML export and reproduced by [react-notion-x](https://github.com/NotionX/react-notion-x). Its dark values follow Notion's current dark theme (`#191919`). Code colors use Prism's default light theme, the closest match found for Notion's light code blocks, and Prism's Tomorrow Night in dark mode.
 
