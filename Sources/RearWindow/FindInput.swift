@@ -103,6 +103,26 @@ final class FindTextField: NSTextField {
     weak var focusRing: FindFocusRingView?
     private var requestedFocus = 0
     private var handledFocus = 0
+    private var inputCursorArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        if let inputCursorArea { removeTrackingArea(inputCursorArea) }
+        super.updateTrackingAreas()
+        // The borderless toolbar host does not reliably provide the text field's cursor.
+        // AppKit tracks the visible input bounds and restores the cursor when it leaves.
+        let area = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        inputCursorArea = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isEnabled && isEditable {
+            NSCursor.iBeam.set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
 
     // Editing notifications start with the first typed character. Redraw on focus itself too,
     // whether it comes from a click, keyboard navigation, or the Find command.
