@@ -132,8 +132,11 @@ struct ViewerWindow: View {
                 }
                 if #available(macOS 26, *) {
                     ToolbarSpacer(.fixed) // its own glass shape, apart from the search field
+                    ToolbarItem { SearchField(viewer: viewer) }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem { SearchField(viewer: viewer) }
                 }
-                ToolbarItem { SearchField(viewer: viewer) }
             }
             .navigationSubtitle(viewer.summary)
             .onChange(of: viewer.query) { viewer.find() }
@@ -170,11 +173,12 @@ extension View {
 /// the previous, Esc to clear. The match count shows inside the field.
 struct SearchField: View {
     @ObservedObject var viewer: Viewer
+    @State private var focusRing = FindFocusRingView()
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            FindInput(text: $viewer.query, focusRequest: viewer.focusRequests,
+            FindInput(text: $viewer.query, focusRequest: viewer.focusRequests, focusRing: focusRing,
                       onSubmit: { viewer.find() }, onCancel: { viewer.query = "" })
             Text(viewer.findStatus).foregroundStyle(.secondary).monospacedDigit().fixedSize()
             if !viewer.query.isEmpty {
@@ -187,14 +191,20 @@ struct SearchField: View {
         .padding(.horizontal, 8)
         .frame(width: 230)
         .fieldBackground()
+        .overlay {
+            FindFocusRing(view: focusRing)
+                .padding(-4) // AppKit draws the ring outside the capsule.
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
 extension View {
-    /// macOS 26 draws Liquid Glass around toolbar items; before it the field needs its own shape.
+    /// Own the capsule's bounds so its background and native focus ring always line up.
     @ViewBuilder func fieldBackground() -> some View {
         if #available(macOS 26, *) {
-            self
+            frame(height: 36).glassEffect(.regular, in: .capsule)
         } else {
             padding(.vertical, 4).background(.quinary, in: .capsule)
         }

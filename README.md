@@ -25,6 +25,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
   - Typing highlights every match, with a count such as "2 of 11" inside the field.
   - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** clears the field.
   - **⌘F** (**Edit ▸ Find**) focuses the current window's search field and selects its existing query for replacement, including after clicking back into the document.
+  - A native focus ring outlines the whole search field while it has the cursor in the active window, including when the query is empty.
 - Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**, or the toolbar's zoom out, actual size, and zoom in buttons. Every window shares the zoom level, and it persists between launches.
 - Copies the Markdown behind the selection, exactly as the file has it: `**bold**`, links, list markers, `$…$` formulas and all. Formatting the selection only partly covers is copied whole, as is any formula, and any table or code block the selection runs into or out of. Rich-text apps get the formatted text instead. **⌘A** then **⌘C** copies the whole file, including hidden YAML front matter, reference definitions, and the final newline.
 - Shows CSV and TSV files as a table, like a Notion database:
