@@ -9,6 +9,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 ## Features
 
 - Opens `.md`, `.markdown`, `.csv`, `.tsv`, `.json`, `.jsonl`, and `.ndjson` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
+- Quits automatically when the last document window closes.
 - Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
 - Closes bold, italics, and strikethrough next to Korean, Chinese, and Japanese text, as in `**'구절'**의` or `**용어(term)**을`, which strict CommonMark leaves unformatted.

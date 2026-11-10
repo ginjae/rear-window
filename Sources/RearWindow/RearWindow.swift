@@ -4,14 +4,24 @@ import WebKit
 
 @main
 struct RearWindowApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         DocumentGroup(viewing: ViewedFile.self) { file in
             ViewerWindow(fileURL: file.fileURL)
                 .frame(minWidth: 480, minHeight: 360)
+                .onAppear { appDelegate.hasOpenedDocument = true }
         }
         .defaultSize(width: 860, height: 960)
         .commands { ViewerCommands() }
     }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    // The initial Open panel can close a navigation sheet before a document window exists.
+    // Only opt into last-window termination once a real document has appeared.
+    var hasOpenedDocument = false
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { hasOpenedDocument }
 }
 
 /// Edit ▸ Find for the frontmost window, and the View menu: how to show a data file, and zoom.
