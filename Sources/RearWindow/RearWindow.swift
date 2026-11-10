@@ -220,7 +220,7 @@ struct WebView: NSViewRepresentable {
 final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     private static let page = Bundle.main.url(forResource: "index", withExtension: "html")!
 
-    let webView = WKWebView()
+    let webView = SelectionWebView()
     var fileURL: URL? { didSet { if fileURL != oldValue { watch(); render() } } }
     @Published var query = "" // an empty query clears the highlights and the count
     @Published private(set) var findStatus = ""

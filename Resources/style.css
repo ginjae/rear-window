@@ -72,10 +72,10 @@ body {
   font: 16px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
-::selection { background: var(--selection); }
+::selection { background: var(--selection); color: var(--fg); }
 
-/* Notion's default page width */
-article { max-width: 708px; margin: 0 auto; word-wrap: break-word; }
+/* Notion's default page width. Positioning keeps WebKit's cross-block selection inside the page. */
+article { max-width: 708px; margin: 0 auto; word-wrap: break-word; position: relative; }
 article > :first-child { margin-top: 0; }
 
 /* Notion pads every block 3px and spaces blocks 1px apart. */
@@ -92,9 +92,10 @@ article > h1:first-child { font-size: 2.5em; font-weight: 700; line-height: 1.2;
 
 strong, b { font-weight: 600; }
 
-a { color: inherit; text-decoration: none; border-bottom: 0.05em solid var(--link-line); opacity: 0.7; transition: opacity 100ms ease-in, border-color 100ms ease-in; }
-a:hover { opacity: 1; border-color: var(--fg); }
-a:has(img) { border: 0; opacity: 1; }
+/* Fade the text, not the whole element: opacity also fades its selection background. */
+a { color: color-mix(in srgb, currentColor 70%, transparent); text-decoration: none; border-bottom: 0.05em solid var(--link-line); transition: color 100ms ease-in, border-color 100ms ease-in; }
+a:hover { color: inherit; border-color: var(--fg); }
+a:has(img) { border: 0; }
 
 /* No left padding on items: the browser leaves an item's padding out of the selection highlight. */
 ul, ol { margin: 1px 0; padding-left: 1.8em; }
@@ -208,15 +209,15 @@ details[open] > summary::before { transform: rotate(90deg); }
 img { max-width: 100%; }
 
 .math { overflow-x: auto; overflow-y: hidden; }
-/* A formula selects as a whole; copying gives its TeX source (see render.js). */
-.katex { -webkit-user-select: all; user-select: all; }
+/* A formula selects as a whole; copying gives its TeX source (see markdown.js). */
+.katex, .katex-error { -webkit-user-select: all; user-select: all; }
 /* The browser highlights a formula piece by piece (glyphs, struts, stacked limits), which looks broken.
    Hide that and highlight the whole formula as one box while the selection covers it (see render.js). */
 .katex ::selection, .katex::selection { background: transparent; }
 .katex.selected { background: var(--selection); }
-/* An inline formula's box is shorter than the line the text highlight fills; stretch it to match.
-   Vertical padding on an inline box doesn't move anything. */
-:not(.katex-display) > .katex.selected { padding-block: 0.2em; }
+/* Include tall fractions and limits in the box, without changing its size when selected. Flex
+   keeps the math baseline aligned; long formulas wrap or scroll inside the available width. */
+:not(.katex-display) > .katex { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 
 /* Data files (table.js, json.js) use the window's width and less room at the top than a document. */
 body:not([data-view="document"]) { padding-top: 16px; }

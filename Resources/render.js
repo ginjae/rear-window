@@ -8,12 +8,59 @@ const content = document.getElementById("content");
 // default first, to a function that fills #content. The summary becomes the window's subtitle.
 const formats = {};
 let shown = {}; // the format and view on screen
+let rendered = null; // identical file notifications must not destroy the user's selection
+let wholeSelection = null;
+
+// Native Select All (including the menu) calls this. A drag across one mounted page is different:
+// copying it must not silently include thousands of rows that the user never selected.
+function selectAllContent() {
+  const range = document.createRange();
+  range.selectNodeContents(content);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  wholeSelection = [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+}
+
+function isWholeContentSelected(range) {
+  return !!wholeSelection && !range.collapsed &&
+    range.startContainer === wholeSelection[0] && range.startOffset === wholeSelection[1] &&
+    range.endContainer === wholeSelection[2] && range.endOffset === wholeSelection[3];
+}
+
+document.addEventListener("selectionchange", () => {
+  const selection = getSelection();
+  if (!selection.rangeCount || !isWholeContentSelected(selection.getRangeAt(0))) wholeSelection = null;
+});
+document.addEventListener("pointerdown", (event) => { if (event.button === 0) wholeSelection = null; }, true);
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a" &&
+      !event.target.closest("input, textarea, [contenteditable='true']")) {
+    event.preventDefault();
+    selectAllContent();
+  }
+});
+addEventListener("copy", (event) => {
+  const selection = getSelection();
+  if (shown.view !== "source" || !selection.rangeCount || !isWholeContentSelected(selection.getRangeAt(0))) return;
+  // Error diagnostics are UI, not part of the file shown in Source view.
+  event.clipboardData.setData("text/plain", rendered.text);
+  event.clipboardData.setData("text/html", content.querySelector("pre.source").outerHTML);
+  event.preventDefault();
+});
 
 // base is the file's URL, so relative links and images resolve next to it.
 // Returns what Viewer.swift needs for the toolbar: the views offered, the one shown, and the summary.
 function render(text, base, format, view) {
+  text = text.replace(/\r\n?/g, "\n");
+  if (rendered?.text === text && rendered.base === base && shown.format === format) {
+    const nextView = view in rendered.views ? view : Object.keys(rendered.views)[0];
+    if (nextView === shown.view)
+      return { summary: rendered.summary, views: Object.keys(rendered.views), view: nextView, found: [current + 1, before + matches.length + after] };
+  }
   document.querySelector("base").href = base;
-  const { summary, views } = formats[format](text.replace(/\r\n?/g, "\n"));
+  wholeSelection = null;
+  const { summary, views } = formats[format](text);
   if (!(view in views)) view = Object.keys(views)[0];
   // A reload keeps the reading position; another view starts at the top.
   const [x, y] = shown.format === format && shown.view === view ? [scrollX, scrollY] : [0, 0];
@@ -21,6 +68,7 @@ function render(text, base, format, view) {
   document.body.dataset.view = view;
   paged = beforeSearch = null;
   views[view]();
+  rendered = { text, base, summary, views };
   refreshFind();
   scrollTo(x, y);
   // Again once images have their size.
@@ -203,6 +251,26 @@ function paint() {
   const shownCurrent = matches[current - before]; // none while it's in a part not drawn
   CSS.highlights.set("find-current", shownCurrent ? new Highlight(shownCurrent) : new Highlight());
 }
+
+// Finishing a text drag over a link or toggle should not navigate or fold away the selection.
+// Keyboard activation and an ordinary click still work, even after selecting text elsewhere.
+let selectionPointer = null;
+content.addEventListener("pointerdown", (event) => {
+  selectionPointer = event.button === 0 ? { x: event.clientX, y: event.clientY, dragged: false } : null;
+});
+addEventListener("pointermove", (event) => {
+  if (selectionPointer && event.buttons & 1 && Math.hypot(event.clientX - selectionPointer.x, event.clientY - selectionPointer.y) > 3)
+    selectionPointer.dragged = true;
+});
+content.addEventListener("click", (event) => {
+  const dragged = selectionPointer?.dragged;
+  selectionPointer = null;
+  if (event.detail && dragged && !getSelection().isCollapsed && event.target.closest("a, summary, th[data-column]")) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+addEventListener("pointercancel", () => { selectionPointer = null; });
 
 // <base> points #links at the file, so scroll within the page instead.
 addEventListener("click", (e) => {

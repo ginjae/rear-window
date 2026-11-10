@@ -226,25 +226,34 @@ const jsonCell = {
   },
   key: (node) => (!node || node.type === "problem" || node.children?.length ? undefined : node.type === "number" ? Number(node.raw) : node.type === "string" ? node.value || undefined : valueText(node)),
   text: (node) => (!node ? "" : node.type === "string" ? node.value : rowsText(node)),
+  copy: (node) => (!node ? "" : node.type === "string" ? node.value : jsonSource.slice(node.start, node.end)),
 };
 
 // Copying from the tree puts the JSON behind the selected rows on the clipboard, exactly as the file
 // has it. A selection within one row copies its text, as usual; selecting everything copies the file.
 addEventListener("copy", (event) => {
   if (!["json", "jsonl"].includes(shown.format) || shown.view !== "tree" || !getSelection().rangeCount) return;
-  const range = getSelection().getRangeAt(0);
-  const row = (node) => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest(".tree [data-start]");
-  const first = row(range.startContainer), last = row(range.endContainer);
+  const range = getSelection().getRangeAt(0), tree = content.querySelector(".tree");
+  if (range.collapsed || !tree || dataSelectionPart(range, tree).collapsed) return;
   let text;
-  if (!first && !last) text = jsonSource;
+  if (isWholeContentSelected(range) || (paged?.from === 0 && paged.to === paged.length && dataSelectionCovers(range, tree))) text = jsonSource;
   else {
-    // An end outside every row (past the last one) takes the nearest row the selection shows.
-    const shownRows = () => [...content.querySelectorAll(".tree [data-start]")].filter((r) => range.intersectsNode(r) && r.getClientRects().length);
-    const from = first ?? shownRows()[0], to = last ?? shownRows().at(-1);
-    if (from === to) return;
-    // Ending on an open object's first line takes only its opening bracket.
-    const end = to.matches("summary") && to.parentElement.open ? Number(to.dataset.head) : Number(to.dataset.end);
-    text = jsonSource.slice(Number(from.dataset.start), end);
+    const selected = [...tree.querySelectorAll("[data-start]")]
+      .filter((row) => dataElementVisible(row) && (dataSelectedText(range, row).length ||
+        (!dataTextNodes(row).length && dataSelectionCovers(range, row) && !dataSelectionPart(range, row).collapsed)));
+    const from = selected[0], to = selected.at(-1);
+    if (!from) return;
+    if (from === to) {
+      // A folded array item may show only a generated index and size. Its selected summary still
+      // represents an object/array, even though there is no DOM text for native copying.
+      if (from.matches("summary") && !dataTextNodes(from).length && dataSelectionCovers(range, from))
+        text = jsonSource.slice(Number(from.dataset.start), Number(from.dataset.end));
+      else return;
+    } else {
+      // Ending on an open object's first line takes only its opening bracket.
+      const end = to.matches("summary") && to.parentElement.open ? Number(to.dataset.head) : Number(to.dataset.end);
+      text = jsonSource.slice(Number(from.dataset.start), end);
+    }
   }
   event.clipboardData.setData("text/plain", text);
   event.preventDefault();

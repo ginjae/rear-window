@@ -54,7 +54,8 @@ marked.use({
 
 // The Markdown on screen, with line endings normalized as marked does and front matter dropped.
 // Copying slices it (see the end of this file).
-let source = "";
+let source = "", sourceText = null, sourceTokens = [];
+let tracedBlocks = new WeakMap();
 const BLOCK = "rear-window-block"; // marks each block's range in the page's HTML while it's built
 
 formats.markdown = (text) => ({ summary: "", views: { document: () => renderMarkdown(text) } });
@@ -64,8 +65,12 @@ function renderMarkdown(markdown) {
   // Each top-level element notes where its blocks sit in `source`, for copying. The blocks' raw text
   // adds up to `source` exactly. The page is parsed as one piece, so HTML that spans blocks (like
   // <details> around Markdown) nests as written, with a comment before each block marking its range.
+  const tokens = marked.lexer(source);
+  sourceTokens = tokens;
+  sourceText = null;
+  tracedBlocks = new WeakMap();
   let html = "", at = 0;
-  for (const token of marked.lexer(source)) {
+  for (const token of tokens) {
     html += `<!--${BLOCK} ${at} ${at + token.raw.length}-->` + marked.parser([token]);
     at += token.raw.length;
   }
@@ -91,8 +96,35 @@ function renderMarkdown(markdown) {
 // Marks the formulas the selection covers so style.css can highlight each as one box.
 document.addEventListener("selectionchange", () => {
   const selection = getSelection();
-  for (const formula of content.querySelectorAll(".katex"))
-    formula.classList.toggle("selected", !selection.isCollapsed && selection.containsNode(formula, true));
+  const range = selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+  for (const formula of content.querySelectorAll(".katex")) {
+    if (!range || !range.intersectsNode(formula)) {
+      formula.classList.remove("selected");
+      continue;
+    }
+    // containsNode/intersectsNode also match an endpoint just inside an empty formula boundary.
+    // Paint only if the range actually covers some of the visible formula's text.
+    const visible = formula.querySelector(".katex-html") ?? formula;
+    const whole = document.createRange();
+    whole.selectNodeContents(visible);
+    // Rules, diagrams and spacing commands may have no text nodes at all.
+    let selected = range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0;
+    const walker = document.createTreeWalker(visible, NodeFilter.SHOW_TEXT);
+    while (!selected && walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.length && range.comparePoint(node, node.length) > -1 && range.comparePoint(node, 0) < 1) {
+        const from = range.startContainer === node ? range.startOffset : 0;
+        const to = range.endContainer === node ? range.endOffset : node.length;
+        const textRange = document.createRange();
+        textRange.selectNodeContents(node);
+        if (to > from && range.compareBoundaryPoints(Range.END_TO_START, textRange) < 0 && range.compareBoundaryPoints(Range.START_TO_END, textRange) > 0) {
+          selected = true;
+          break;
+        }
+      }
+    }
+    formula.classList.toggle("selected", selected);
+  }
 });
 
 // Copying puts the Markdown behind the selection on the clipboard, exactly as the file has it, and
@@ -101,10 +133,19 @@ document.addEventListener("selectionchange", () => {
 // whole so its syntax stays intact; so is any formula, and any table or code block the selection
 // runs into or out of.
 addEventListener("copy", (event) => {
-  if (shown.format !== "markdown") return;
+  if (shown.format !== "markdown" || shown.view !== "document") return;
   const range = getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
-  const blocks = [...content.children].filter((block) => block.dataset.start && range?.intersectsNode(block));
-  if (!blocks.length || range.collapsed) return;
+  if (!range || range.collapsed || !range.intersectsNode(content)) return;
+  const blocks = [...content.children].filter((block) => block.dataset.start !== undefined && range.intersectsNode(block));
+  if (!blocks.length) return;
+  if (isWholeContentSelected(range)) {
+    const html = document.createElement("div");
+    html.append(range.cloneContents());
+    event.clipboardData.setData("text/plain", rendered.text);
+    event.clipboardData.setData("text/html", html.innerHTML);
+    event.preventDefault();
+    return;
+  }
   let start = edge(range, blocks[0], true);
   const end = edge(range, blocks.at(-1), false);
   // A selection over several lines that starts at the beginning of one takes along its "- ", "## " or "> ".
@@ -136,75 +177,213 @@ function edge(range, block, isStart) {
   const spots = trace(block);
   let outer = null; // the outermost formatting this end is inside and the selection doesn't stay within
   for (let el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement; el !== block; el = el.parentElement)
-    if (el.matches(".katex, strong, em, del, a, :not(pre) > code") && (el.matches(".katex") || !el.contains(other))) outer = el;
+    if (el.matches(".katex, .katex-error, strong, em, del, a, :not(pre) > code") && (el.matches(".katex, .katex-error") || !el.contains(other))) outer = el;
+  if (outer) {
+    const selected = document.createRange();
+    selected.selectNodeContents(outer);
+    if (range.compareBoundaryPoints(Range.START_TO_START, selected) > 0) selected.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, selected) < 0) selected.setEnd(range.endContainer, range.endOffset);
+    if (selected.collapsed || !selected.toString()) outer = null; // touching a token is not selecting it
+  }
   if (outer) {
     const inside = spots.filter((spot) => outer.contains(spot.node));
-    return isStart ? opening(inside.at(0)?.from ?? blockStart) : closing(inside.at(-1)?.to ?? blockEnd, blockEnd);
+    const tag = { STRONG: "strong", B: "strong", EM: "em", I: "em", DEL: "del", A: "link", CODE: "codespan" }[outer.tagName];
+    const groups = inside.flatMap((spot) => spot.groups ?? []);
+    const group = groups.find((g) => g.type === tag || (outer.matches(".katex, .katex-error") && /Math$/.test(g.type)));
+    if (group) return isStart ? group.from : group.to;
+    return isStart ? inside.at(0)?.from ?? blockStart : inside.at(-1)?.to ?? blockEnd;
   }
   // Otherwise the nearest visible character on the selected side of the point.
   const point = document.createRange();
   point.setStart(node, offset);
   if (isStart) {
     const spot = spots.find((s) => (s.node === node ? s.index >= offset : point.comparePoint(s.node, s.index) >= 0));
-    return spot?.from ?? blockEnd;
+    return spot ? expanded(spot, true) : blockEnd;
   }
   const spot = spots.findLast((s) => (s.node === node ? s.index < offset : point.comparePoint(s.node, s.index + 1) <= 0));
-  return spot?.to ?? blockStart;
+  return spot ? expanded(spot, false) : blockStart;
+
+  function expanded(spot, start) {
+    // Element-boundary selections (including Select All) do not have a formatting ancestor.
+    // Include delimiters when the full formatted token is selected, even at those boundaries.
+    for (const group of spot.groups ?? []) {
+      const members = spots.filter((s) => s.groups?.includes(group));
+      const first = members[0], last = members.at(-1);
+      if (first && last && range.isPointInRange(first.node, first.index) &&
+          range.isPointInRange(last.node, last.index + (last.node.nodeType === Node.TEXT_NODE ? 1 : 0)))
+        return start ? group.from : group.to;
+    }
+    return start ? spot.from : spot.to;
+  }
 }
 
-// Matches the block's visible text against its Markdown character by character, skipping whatever
-// syntax the page doesn't show (`**`, `](url)`, list markers, `> `, escapes). Each formula is matched
-// by its TeX source as a unit. Returns the matched characters in page order: the text node (or
-// formula), the character's index in it, and the span [from, to) it came from in `source`.
+// Build the visible text from parsed tokens, carrying each character's original source span.
+// Advancing through raw tokens consumes link targets, HTML attributes and syntax before matching
+// DOM text, so repeated letters in hidden syntax cannot steal the next visible character's place.
+function projectSource(tokens) {
+  const result = [], decoder = document.createElement("span");
+  const positions = (text, raw, map, start = 0) => {
+    const exact = raw.indexOf(text, start);
+    if (exact >= 0) return map.slice(exact, exact + text.length);
+    // Block quotes and list items remove a prefix from each line before their children are parsed.
+    // Match complete lines before falling back to characters: their leading content spaces must
+    // not match the spaces removed with the quote/list prefix.
+    if (text.includes("\n")) {
+      const found = [], lines = text.split("\n");
+      let at = start;
+      for (const [i, line] of lines.entries()) {
+        const lineMap = positions(line, raw, map, at);
+        found.push(...lineMap);
+        if (lineMap.length) at = map.indexOf(lineMap.at(-1), at) + 1;
+        if (i < lines.length - 1) {
+          const newline = raw.indexOf("\n", at);
+          found.push(map[newline]);
+          at = newline + 1;
+        }
+      }
+      return found;
+    }
+    const found = [];
+    let at = start;
+    for (const ch of text.split("")) {
+      const next = raw.indexOf(ch, at);
+      if (next < 0) { found.push(map[Math.min(at, map.length - 1)]); continue; }
+      found.push(map[next]);
+      at = next + 1;
+    }
+    return found;
+  };
+  const emit = (text, map, groups, entities = false, legacyEntities = false) => {
+    for (let i = 0; i < text.length;) {
+      const candidate = entities && /^&(?:#x[\da-f]+|#\d+|[a-z][\da-z]*);?/i.exec(text.slice(i))?.[0];
+      const entity = candidate && (legacyEntities || candidate.endsWith(";")) ? candidate : null;
+      if (entity) {
+        decoder.innerHTML = entity;
+        const decoded = decoder.textContent;
+        if (decoded !== entity) {
+          // Legacy entities need not end in a semicolon: &copycat is © followed by literal cat.
+          // Find the actual decoded prefix rather than assigning those trailing letters to ©.
+          let length = entity.length, value = decoded;
+          for (let n = 2; n <= entity.length; n++) {
+            decoder.innerHTML = entity.slice(0, n);
+            if (decoder.textContent !== entity.slice(0, n) && decoded.startsWith(decoder.textContent)) {
+              length = n + (entity[n] === ";" ? 1 : 0);
+              value = decoder.textContent;
+              break;
+            }
+          }
+          for (let j = 0; j < value.length; j++) result.push({ char: value[j], from: map[i], to: map[i + length - 1] + 1, groups });
+          i += length;
+          continue;
+        }
+      }
+      if (map[i] !== undefined) {
+        // marked removes the slash in escaped table pipes before tokenizing the cell.
+        const from = text[i] === "|" && source[map[i] - 1] === "\\" && (i === 0 || map[i - 1] < map[i] - 1) ? map[i] - 1 : map[i];
+        result.push({ char: text[i], from, to: map[i] + 1, groups });
+      }
+      i++;
+    }
+  };
+  const walk = (list, raw, map, groups = []) => {
+    let at = 0;
+    for (const token of list) {
+      const ownMap = positions(token.raw, raw, map, at);
+      const last = ownMap.at(-1);
+      if (last !== undefined) at = Math.max(at, map.indexOf(last, at) + 1);
+      const mathFence = token.type === "code" && (token.lang ?? "").match(/^\S*/)[0] === "math";
+      const span = { type: mathFence ? "blockMath" : token.type, from: ownMap[0], to: last + 1 };
+      const nested = ["strong", "em", "del", "link", "codespan", "inlineMath", "blockMath"].includes(span.type) ? [...groups, span] : groups;
+      if (span.type === "inlineMath" || span.type === "blockMath") {
+        result.push({ math: token.text, from: span.from, to: span.to, groups: nested });
+      } else if (token.type === "escape") {
+        for (const char of token.text) result.push({ char, from: span.from, to: span.to, groups });
+      } else if (token.type === "codespan") {
+        const prefix = /^`+/.exec(token.raw)?.[0].length ?? 0;
+        emit(token.text, positions(token.text, token.raw.replace(/\n/g, " "), ownMap, prefix), nested);
+      } else if (token.type === "code") {
+        let lineAt = /^ {0,3}(?:`{3,}|~{3,})[^\n]*\n/.exec(token.raw)?.[0].length ?? 0;
+        const codeMap = [];
+        for (const line of token.text.split("\n")) {
+          const next = token.raw.indexOf("\n", lineAt), lineEnd = next < 0 ? token.raw.length : next;
+          const original = token.raw.slice(lineAt, lineEnd);
+          const from = Math.max(0, original.lastIndexOf(line));
+          codeMap.push(...ownMap.slice(lineAt + from, lineAt + from + line.length), ownMap[lineEnd]);
+          lineAt = lineEnd + 1;
+        }
+        emit(token.text, codeMap, nested);
+      } else if (token.type === "html") {
+        // HTML tokens can span blocks (including <details>). Only their text is visible.
+        const re = /<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>|<(?:(?:"[^"]*"|'[^']*')|[^'">])*>/gi;
+        let from = 0;
+        for (const match of token.raw.matchAll(re)) {
+          emit(token.raw.slice(from, match.index), ownMap.slice(from, match.index), groups, true, true);
+          from = match.index + match[0].length;
+        }
+        emit(token.raw.slice(from), ownMap.slice(from), groups, true, true);
+      } else if (token.type === "table") {
+        const lines = token.raw.split("\n");
+        let lineAt = 0;
+        for (let row = 0; row < token.rows.length + 1; row++) {
+          // Skip the alignment row: its dashes are syntax, not a possible cell value.
+          if (row === 1) lineAt += lines[1].length + 1;
+          const line = lines[row ? row + 1 : 0], lineMap = ownMap.slice(lineAt, lineAt + line.length);
+          const spans = [];
+          let cellStart = 0, slashes = 0;
+          for (let i = 0; i < line.length; i++) {
+            if (line[i] === "|" && slashes % 2 === 0) { spans.push([cellStart, i]); cellStart = i + 1; }
+            slashes = line[i] === "\\" ? slashes + 1 : 0;
+          }
+          spans.push([cellStart, line.length]);
+          if (!line.slice(...spans[0]).trim()) spans.shift();
+          if (spans.length && !line.slice(...spans.at(-1)).trim()) spans.pop();
+          for (const [column, cell] of (row ? token.rows[row - 1] : token.header).entries()) {
+            const [from, to] = spans[column] ?? [line.length, line.length];
+            const cellMap = positions(cell.text, line.slice(from, to), lineMap.slice(from, to));
+            walk(cell.tokens, cell.text, cellMap, nested);
+          }
+          lineAt += line.length + 1;
+        }
+      } else if (token.items) {
+        walk(token.items, token.raw, ownMap, nested);
+      } else if (token.tokens && token.type !== "image") {
+        walk(token.tokens, token.raw, ownMap, nested);
+      } else if (token.type === "text") {
+        emit(token.raw, ownMap, nested, !token.escaped);
+      }
+    }
+  };
+  walk(tokens, source, Array.from({ length: source.length }, (_, i) => i));
+  return result;
+}
+
+// Match DOM text only against the token projection, never against Markdown syntax. Keep one map
+// per rendered block: dragging/copying repeatedly need not parse or walk the source again.
 function trace(block) {
-  const blockEnd = Number(block.dataset.end), spots = [];
-  let at = Number(block.dataset.start);
-  (function walk(el) {
+  if (tracedBlocks.has(block)) return tracedBlocks.get(block);
+  sourceText ??= projectSource(sourceTokens); // ordinary rendering and Select All need no character map
+  const start = Number(block.dataset.start), end = Number(block.dataset.end);
+  const projected = sourceText.filter((item) => item.from >= start && item.to <= end), spots = [];
+  let at = 0;
+  const walk = (el) => {
     for (const node of el.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) {
-        // Skip the line breaks the HTML puts between tags; they'd match the wrong ones in the source.
-        if (!node.data.trim() && !node.parentElement.closest("pre")) continue;
+        if (!node.data.trim() && !node.parentElement.closest("pre, code") && /\n/.test(node.data)) continue;
         for (let index = 0; index < node.data.length; index++) {
-          const from = source.indexOf(node.data[index], at);
-          if (from < 0 || from >= blockEnd) continue; // shown but not written, like an entity's character
-          spots.push({ node, index, from, to: from + 1 });
-          at = from + 1;
+          let match = at;
+          while (match < projected.length && projected[match].char !== node.data[index]) match++;
+          if (match === projected.length) continue; // whitespace inserted by the renderer
+          spots.push({ ...projected[match], node, index });
+          at = match + 1;
         }
-      } else if (node.classList?.contains("katex")) {
-        const texSource = node.querySelector("annotation")?.textContent ?? "";
-        const from = source.indexOf(texSource, at);
-        if (from < 0 || from >= blockEnd) continue;
-        spots.push({ node, index: 0, from, to: from + texSource.length });
-        at = from + texSource.length;
-      } else if (node.nodeType === Node.ELEMENT_NODE) walk(node);
+      } else if (node.matches?.(".katex, .katex-error")) {
+        let match = at;
+        while (match < projected.length && projected[match].math === undefined) match++;
+        if (match < projected.length) { spots.push({ ...projected[match], node, index: 0 }); at = match + 1; }
+      } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches("script, style")) walk(node);
     }
-  })(block);
+  };
+  walk(block);
+  tracedBlocks.set(block, spots);
   return spots;
-}
-
-// Widen a span of formatted text to take in its syntax: `**`, `_`, `~~`, backticks, `[`, math delimiters.
-function opening(i) {
-  while (i > 0 && "*_~`$[<".includes(source[i - 1])) i--;
-  return source.startsWith("\\(", i - 2) || source.startsWith("\\[", i - 2) ? i - 2 : i;
-}
-
-// … and after it, including a link's `](url)` or `][ref]`.
-function closing(i, limit) {
-  for (;;) {
-    while (i < limit && "*_~`$>".includes(source[i])) i++;
-    if (source.startsWith("\\)", i) || source.startsWith("\\]", i)) i += 2;
-    else if (source[i] === "]") i = linkTail(i + 1, limit);
-    else return Math.min(i, limit);
-  }
-}
-
-// After a link's `]`: past `(url)` or `[ref]` if one follows.
-function linkTail(i, limit) {
-  const close = { "(": ")", "[": "]" }[source[i]];
-  if (!close) return i;
-  for (let depth = 0, j = i; j < limit; j++) {
-    if (source[j] === source[i]) depth++;
-    else if (source[j] === close && --depth === 0) return j + 1;
-  }
-  return i;
 }

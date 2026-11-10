@@ -2,7 +2,7 @@
 
 # Rear Window
 
-A tiny, read-only viewer for Markdown, CSV, and JSON files on macOS: about 350 lines of Swift, 800 lines of page scripts, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
+A tiny, read-only viewer for Markdown, CSV, and JSON files on macOS: about 350 lines of Swift, 1,200 lines of page scripts, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
 
@@ -26,13 +26,13 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
   - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** clears the field.
   - **⌘F** (**Edit ▸ Find**) moves to the field.
 - Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**, or the toolbar's zoom out, actual size, and zoom in buttons. Every window shares the zoom level, and it persists between launches.
-- Copies the Markdown behind the selection, exactly as the file has it: `**bold**`, links, list markers, `$…$` formulas and all. Formatting the selection only partly covers is copied whole, as is any formula, and any table or code block the selection runs into or out of. Rich-text apps get the formatted text instead.
+- Copies the Markdown behind the selection, exactly as the file has it: `**bold**`, links, list markers, `$…$` formulas and all. Formatting the selection only partly covers is copied whole, as is any formula, and any table or code block the selection runs into or out of. Rich-text apps get the formatted text instead. **⌘A** then **⌘C** copies the whole file, including hidden YAML front matter, reference definitions, and the final newline.
 - Shows CSV and TSV files as a table, like a Notion database:
   - Quoted fields can hold commas, line breaks, and `""` for a quote, as RFC 4180 has them. A CSV file's delimiter can be a comma, a semicolon, or a tab.
   - The column names and row numbers stay in view as you scroll. Numbers are right-aligned.
   - Clicking a column's name sorts by it, ascending, then descending, then back to file order. Columns of numbers sort as numbers.
   - The window's subtitle counts the rows and columns.
-  - Copying cells gives their text separated by tabs and line breaks, which pastes into Numbers or Excel as cells.
+  - Copying cells gives their text separated by tabs and line breaks, which pastes into Numbers or Excel as cells. Embedded tabs and line breaks are quoted, and row numbers are omitted. **⌘A** includes every row in the current sort order, even rows not drawn yet; dragging copies only the selected range.
   - A big file draws a thousand rows at a time around where you are, more as you scroll or find text elsewhere, so even 100,000 rows open in a moment.
   - **View ▸ as Source** (**⌘3**) or the toolbar's view buttons show the file as written; **as Table** (**⌘1**) goes back.
 - Shows JSON as a tree that folds:
@@ -60,6 +60,8 @@ Runs on macOS 14 or later. Building needs the macOS 26 SDK, which comes with Xco
 ./scripts/bundle.sh --install  # also copies it to /Applications
 ```
 
+Run the selection and clipboard regression checks with `./scripts/test-selection.sh`. They use a native WebKit window, exercise mouse drags and the Select All/Copy responder actions, and restore the clipboard after checking it. Visual snapshots for light/dark appearance, narrow windows, and zoom are written to `build/selection-tests/`.
+
 To make Rear Window the default app for Markdown, select a `.md` file in Finder, choose **Get Info → Open with → Rear Window**, and click **Change All**.
 
 ## How it works
@@ -67,6 +69,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | File | Role |
 | --- | --- |
 | `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
+| `Sources/RearWindow/SelectionWebView.swift` | Routes Select All through the page so full-file selection is distinct from a drag over the currently drawn rows |
 | `Resources/index.html` | The page every window loads once |
 | `Resources/render.js` | `render()`, which hands the file to its format's script and view, and `find()` |
 | `Resources/markdown.js` | Markdown: marked with math and code highlighting, and copying as Markdown |
@@ -86,7 +89,7 @@ Each window's web view loads `index.html` from the app bundle once. `Viewer` rea
 
 render.js picks the script for the file's format, which offers one or more views and a summary for the window's subtitle. The toolbar shows a view picker when there's more than one.
 
-markdown.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It renders the page in one piece, so HTML that spans blocks, like `<details>` around Markdown, nests as written, with a comment before each block marking where the block sits in the source. Those become each top-level element's range, and the blocks' raw text adds up to the file exactly. On copy, each end of the selection is traced back into its block's source by matching the visible characters against the Markdown, skipping syntax the page doesn't show, and formulas by their TeX source.
+markdown.js tokenizes math before marked parses Markdown, so `_`, `*`, and `\` inside a formula stay as written. It renders the page in one piece, so HTML that spans blocks, like `<details>` around Markdown, nests as written, with a comment before each block marking where the block sits in the source. Those become each top-level element's range, and the blocks' raw text adds up to the file exactly. Partial copying builds a map from parsed tokens to visible characters and original source spans, retaining entities, escapes, formatting delimiters, and formulas without confusing link targets or HTML attributes with visible text. The map is cached for subsequent copies. Identical file reloads retain the existing DOM and selection.
 
 A table's rows and a tree's top level are put in the page a thousand at a time, made only as they're drawn: laying out 100,000 rows takes WebKit seconds. Scrolling near either end draws more. Find counts matches in the rows not drawn from their text, which each format makes to match what its rows show, and going to one draws a fresh page around it. json.js's parser records where every value starts and ends, so tree rows can be copied as the file has them. A list of more than a thousand items starts folded and is made when it opens or find looks in it.
 
