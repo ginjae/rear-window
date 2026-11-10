@@ -24,7 +24,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Finds text with the search field in the toolbar:
   - Typing highlights every match, with a count such as "2 of 11" inside the field.
   - **Return** or **⌘G** goes to the next match and **⇧⌘G** to the previous one. **Esc** clears the field.
-  - **⌘F** (**Edit ▸ Find**) moves to the field.
+  - **⌘F** (**Edit ▸ Find**) focuses the current window's search field and selects its existing query for replacement, including after clicking back into the document.
 - Zooms with **⌘+** (or **⌘=**), **⌘−**, and **⌘0**, or the toolbar's zoom out, actual size, and zoom in buttons. Every window shares the zoom level, and it persists between launches.
 - Copies the Markdown behind the selection, exactly as the file has it: `**bold**`, links, list markers, `$…$` formulas and all. Formatting the selection only partly covers is copied whole, as is any formula, and any table or code block the selection runs into or out of. Rich-text apps get the formatted text instead. **⌘A** then **⌘C** copies the whole file, including hidden YAML front matter, reference definitions, and the final newline.
 - Shows CSV and TSV files as a table, like a Notion database:
@@ -69,6 +69,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | File | Role |
 | --- | --- |
 | `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
+| `Sources/RearWindow/FindInput.swift` | Native toolbar text field that receives focus on every Find request and keeps the text caret stable while match counts update |
 | `Sources/RearWindow/SelectionWebView.swift` | Routes Select All through the page so full-file selection is distinct from a drag over the currently drawn rows |
 | `Resources/index.html` | The page every window loads once |
 | `Resources/render.js` | `render()`, which hands the file to its format's script and view, and `find()` |

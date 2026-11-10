@@ -101,7 +101,6 @@ struct ViewerWindow: View {
     let fileURL: URL?
     @StateObject private var viewer = Viewer()
     @AppStorage("zoom") private var zoom = 1.0
-    @FocusState private var searching: Bool
 
     var body: some View {
         WebView(webView: viewer.webView)
@@ -134,11 +133,10 @@ struct ViewerWindow: View {
                 if #available(macOS 26, *) {
                     ToolbarSpacer(.fixed) // its own glass shape, apart from the search field
                 }
-                ToolbarItem { SearchField(viewer: viewer, focused: $searching) }
+                ToolbarItem { SearchField(viewer: viewer) }
             }
             .navigationSubtitle(viewer.summary)
             .onChange(of: viewer.query) { viewer.find() }
-            .onChange(of: viewer.focusRequests) { searching = true }
             .focusedSceneObject(viewer)
             .onChange(of: fileURL, initial: true) { viewer.fileURL = fileURL }
             .onChange(of: zoom, initial: true) { viewer.webView.pageZoom = zoom }
@@ -172,16 +170,12 @@ extension View {
 /// the previous, Esc to clear. The match count shows inside the field.
 struct SearchField: View {
     @ObservedObject var viewer: Viewer
-    var focused: FocusState<Bool>.Binding
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find", text: $viewer.query)
-                .textFieldStyle(.plain)
-                .focused(focused)
-                .onSubmit { viewer.find() }
-                .onExitCommand { viewer.query = "" }
+            FindInput(text: $viewer.query, focusRequest: viewer.focusRequests,
+                      onSubmit: { viewer.find() }, onCancel: { viewer.query = "" })
             Text(viewer.findStatus).foregroundStyle(.secondary).monospacedDigit().fixedSize()
             if !viewer.query.isEmpty {
                 Button("Clear", systemImage: "xmark.circle.fill") { viewer.query = "" }
