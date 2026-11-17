@@ -322,5 +322,22 @@ mark.problem { color: inherit; background: var(--red-bg); box-shadow: 0 2px 0 va
 /* The file as written */
 pre.source { margin: 0; padding: 0; overflow: visible; background: none; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* SVG uses an isolated image. Its own checkerboard makes transparency visible in either theme,
+   and keeping artwork on a light canvas preserves the colors of diagrams made for a white page. */
+body[data-view="preview"] { padding: 24px; }
+.svg-preview { display: grid; place-items: center; width: max-content; min-width: 100%; min-height: calc(100vh - 48px); margin: 0; }
+.svg-preview > img {
+  display: block;
+  box-sizing: content-box;
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color-scheme: light;
+  background: repeating-conic-gradient(#f0f0f0 0% 25%, #fff 0% 50%) 0 0 / 16px 16px;
+}
+
 ::highlight(find) { background-color: var(--find); color: var(--fg); }
 ::highlight(find-current) { background-color: var(--find-current); color: rgb(55, 53, 47); }

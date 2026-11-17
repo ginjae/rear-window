@@ -128,6 +128,9 @@ import WebKit
                     window.setContentSize(NSSize(width: 1200, height: 1000))
                     web.pageZoom = 1
                     web.appearance = NSAppearance(named: .aqua)
+                    // Let WebKit apply the previous snapshot's window size and zoom before native
+                    // mouse coordinates are calculated in the next test file.
+                    _ = try await web.callAsyncJavaScript("await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))", arguments: [:], contentWorld: .page)
                     let script = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
                     let result = try await web.callAsyncJavaScript("return await (async () => {\n" + script + "\n})().catch(error => ({passed: 0, failures: [String(error.stack || error)]}))", arguments: [:], contentWorld: .page)
                     guard let report = result as? [String: Any] else { throw NSError(domain: "SelectionTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "No result from \(file)"]) }
@@ -138,7 +141,7 @@ import WebKit
                     for shot in report["snapshots"] as? [[String: Any]] ?? [] {
                         guard let name = shot["name"] as? String, let setup = shot["script"] as? String else { continue }
                         let width = shot["width"] as? Double ?? 1200
-                        window.setContentSize(NSSize(width: width, height: 1000))
+                        window.setContentSize(NSSize(width: width, height: shot["height"] as? Double ?? 1000))
                         web.pageZoom = shot["zoom"] as? Double ?? 1
                         web.appearance = NSAppearance(named: shot["dark"] as? Bool == true ? .darkAqua : .aqua)
                         let probes = try await web.callAsyncJavaScript(setup, arguments: [:], contentWorld: .page) as? [String: Any]

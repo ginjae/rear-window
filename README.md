@@ -2,13 +2,13 @@
 
 # Rear Window
 
-A tiny, read-only viewer for Markdown, CSV, and JSON files on macOS: about 350 lines of Swift, 1,200 lines of page scripts, and three bundled libraries, [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
+A tiny, read-only viewer for Markdown, CSV, JSON, and SVG files on macOS, with three bundled libraries: [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
 
 ## Features
 
-- Opens `.md`, `.markdown`, `.csv`, `.tsv`, `.json`, `.jsonl`, and `.ndjson` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
+- Opens `.md`, `.markdown`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, and `.svg` files from Finder, the Dock, or **File → Open**. Recent files, tabs, and window titles come from SwiftUI's `DocumentGroup`.
 - Quits automatically when the last document window closes.
 - Re-renders as soon as the file changes on disk and keeps your scroll position. This works for editors that overwrite the file and for editors that save a new copy in its place.
 - Renders GitHub Flavored Markdown: tables, task lists, strikethrough, and autolinks.
@@ -46,6 +46,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
   - Copying from the tree gives the JSON behind the selected rows, exactly as the file has it. **⌘A** then **⌘C** copies the whole file.
   - Text that isn't valid JSON shows as written, with the line, column, and problem, and the spot marked.
 - Shows JSON Lines (`.jsonl`, `.ndjson`) as a table of its objects, one row per line, or as a tree. A line that isn't JSON shows as written in red, and the rest still show.
+- Shows SVG at its original size with a transparency checkerboard. Smaller windows scroll horizontally and vertically instead of shrinking the image; the zoom controls change its scale for inspecting details. **View ▸ as Preview** (**⌘4**) and **as Source** (**⌘3**), or the toolbar buttons, switch between the image and highlighted XML. Source supports text selection and Find; **⌘A** then **⌘C** in either view copies the SVG source. Invalid SVG shows its source with an error message. SVG uses the browser's isolated image mode: scripts and external resources do not run or load; embed any required images, styles, or fonts in the SVG itself.
 - Reads files that aren't UTF-8: UTF-16 with a byte order mark, or the encoding Windows used for your language before UTF-8, which Excel still saves CSV in, such as CP949 for Korean.
 - Follows the system light or dark appearance.
 - Highlights selected text without filling the empty space between paragraphs or across the page. Formulas highlight as a single fitted box, and inactive windows use a subdued selection color.
@@ -82,13 +83,14 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | `Resources/markdown.js` | Markdown: marked with math and code highlighting, and copying as Markdown |
 | `Resources/table.js` | CSV and TSV: parsing, and the sortable table JSON uses too |
 | `Resources/json.js` | JSON and JSON Lines: a parser that keeps every value's place, the tree, and copying as JSON |
+| `Resources/svg.js` | SVG: isolated image preview, dimensions, source fallback, and copying the original XML |
 | `Resources/style.css` | The Notion-style page and code colors, edited like any web page |
 | `Resources/marked.js` | marked 18.1.3 (UMD build) |
 | `Resources/marked-cjk-friendly.js` | [marked-cjk-friendly](https://github.com/tats-u/markdown-cjk-friendly) 0.1.3, its closing `export` turned into a global for a classic `<script>` |
 | `Resources/katex/` | KaTeX 0.19.1: script, stylesheet, and its fonts in WOFF2 only |
 | `Resources/highlight/` | highlight.js 11.12.0 (common languages) |
 | `Resources/AppIcon.png` | The app icon: a 1024 px tile on Apple's icon grid, cut from `AppIcon-source.png`. `bundle.sh` turns it into `AppIcon.icns` and leaves both PNGs out of the app |
-| `Info.plist` | Registers Rear Window as a viewer for Markdown, CSV, TSV, JSON, and JSON Lines files, and declares the JSON Lines types macOS may not know |
+| `Info.plist` | Registers Rear Window as a viewer for Markdown, CSV, TSV, JSON, JSON Lines, and SVG files, and declares the JSON Lines types macOS may not know |
 
 Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the file, so relative links and images resolve beside it. On macOS 26 and later the web view extends under the toolbar, and `obscuredContentInsets` tells it how much the toolbar covers, so the page starts below the toolbar and scrolls beneath it. The web view can read any local file, so documents can show images from anywhere on disk.
 

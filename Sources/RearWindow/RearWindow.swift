@@ -64,7 +64,7 @@ func zoomed(_ zoom: Double, by step: Double) -> Double {
 struct ViewedFile: FileDocument {
     static let readableContentTypes = [
         UTType(importedAs: "net.daringfireball.markdown"), .commaSeparatedText, .tabSeparatedText, .json,
-        UTType(importedAs: "public.ndjson"), UTType(importedAs: "org.jsonlines.jsonl"), .plainText,
+        UTType(importedAs: "public.ndjson"), UTType(importedAs: "org.jsonlines.jsonl"), .svg, .plainText,
     ]
 
     init(configuration: ReadConfiguration) throws {}
@@ -76,7 +76,7 @@ struct ViewedFile: FileDocument {
 
 /// The kinds of file the page shows, by the names render.js gives them. Other text shows as Markdown.
 enum Format: String {
-    case markdown, csv, tsv, json, jsonl
+    case markdown, csv, tsv, json, jsonl, svg
 
     init?(_ url: URL) {
         switch url.pathExtension.lowercased() {
@@ -85,6 +85,7 @@ enum Format: String {
         case "tsv": self = .tsv
         case "json", "geojson": self = .json
         case "jsonl", "ndjson": self = .jsonl
+        case "svg": self = .svg
         default: return nil
         }
     }
@@ -92,7 +93,7 @@ enum Format: String {
 
 /// The ways render.js can show a data file. Each format offers some of them.
 enum PageView: String, CaseIterable {
-    case table, tree, source
+    case table, tree, source, preview
 
     var title: String { rawValue.capitalized }
     var menuTitle: String { "as \(title)" } // as Finder's View menu has "as Icons", "as List"
@@ -101,6 +102,7 @@ enum PageView: String, CaseIterable {
         case .table: "tablecells"
         case .tree: "list.bullet.indent"
         case .source: "chevron.left.forwardslash.chevron.right"
+        case .preview: "photo"
         }
     }
 }
@@ -286,8 +288,7 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
             let result = try? await webView.callAsyncJavaScript(
                 "return render(text, base, format, view)", arguments: arguments, contentWorld: .page)
             guard let shown = result as? [String: Any] else { return }
-            let offered = Set((shown["views"] as? [String] ?? []).compactMap(PageView.init))
-            views = PageView.allCases.filter(offered.contains)
+            views = (shown["views"] as? [String] ?? []).compactMap(PageView.init)
             view = (shown["view"] as? String).flatMap(PageView.init)
             summary = shown["summary"] as? String ?? ""
             showFindStatus(shown["found"])

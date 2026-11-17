@@ -1,6 +1,6 @@
 // Shows a file in #content and searches what's shown. Viewer.swift calls render() once the page
 // loads and again whenever the file changes or another view is picked. Each format registers
-// itself in `formats` from its own script: markdown.js, table.js, json.js.
+// itself in `formats` from its own script: markdown.js, table.js, json.js, svg.js.
 
 const content = document.getElementById("content");
 
