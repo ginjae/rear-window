@@ -32,7 +32,9 @@ document.addEventListener("selectionchange", () => {
   const selection = getSelection();
   if (!selection.rangeCount || !isWholeContentSelected(selection.getRangeAt(0))) wholeSelection = null;
 });
-document.addEventListener("pointerdown", (event) => { if (event.button === 0) wholeSelection = null; }, true);
+document.addEventListener("pointerdown", (event) => {
+  if (event.button === 0 && !event.target.closest(".code-copy")) wholeSelection = null;
+}, true);
 document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a" &&
       !event.target.closest("input, textarea, [contenteditable='true']")) {
@@ -68,6 +70,7 @@ function render(text, base, format, view) {
   document.body.dataset.view = view;
   paged = beforeSearch = null;
   views[view]();
+  prepareSelection();
   rendered = { text, base, summary, views };
   refreshFind();
   scrollTo(x, y);
@@ -244,7 +247,9 @@ function search(query) {
 
 function paint() {
   if (!CSS.highlights) return; // WebKit before Safari 17.2
-  CSS.highlights.clear(); // dropping the old highlights first makes WebKit repaint ranges that no longer match
+  // Drop only our find highlights: selection has its own highlight in the same registry.
+  CSS.highlights.delete("find");
+  CSS.highlights.delete("find-current");
   const all = new Highlight(); // not new Highlight(...matches): a big file can have too many to pass as arguments
   for (const match of matches) all.add(match);
   CSS.highlights.set("find", all);

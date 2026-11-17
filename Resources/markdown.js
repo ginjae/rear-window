@@ -91,41 +91,8 @@ function renderMarkdown(markdown) {
   for (const marker of markers(content)) marker.remove();
   for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
     h.id ||= h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+  prepareCodeBlocks();
 }
-
-// Marks the formulas the selection covers so style.css can highlight each as one box.
-document.addEventListener("selectionchange", () => {
-  const selection = getSelection();
-  const range = selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
-  for (const formula of content.querySelectorAll(".katex")) {
-    if (!range || !range.intersectsNode(formula)) {
-      formula.classList.remove("selected");
-      continue;
-    }
-    // containsNode/intersectsNode also match an endpoint just inside an empty formula boundary.
-    // Paint only if the range actually covers some of the visible formula's text.
-    const visible = formula.querySelector(".katex-html") ?? formula;
-    const whole = document.createRange();
-    whole.selectNodeContents(visible);
-    // Rules, diagrams and spacing commands may have no text nodes at all.
-    let selected = range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0;
-    const walker = document.createTreeWalker(visible, NodeFilter.SHOW_TEXT);
-    while (!selected && walker.nextNode()) {
-      const node = walker.currentNode;
-      if (node.length && range.comparePoint(node, node.length) > -1 && range.comparePoint(node, 0) < 1) {
-        const from = range.startContainer === node ? range.startOffset : 0;
-        const to = range.endContainer === node ? range.endOffset : node.length;
-        const textRange = document.createRange();
-        textRange.selectNodeContents(node);
-        if (to > from && range.compareBoundaryPoints(Range.END_TO_START, textRange) < 0 && range.compareBoundaryPoints(Range.START_TO_END, textRange) > 0) {
-          selected = true;
-          break;
-        }
-      }
-    }
-    formula.classList.toggle("selected", selected);
-  }
-});
 
 // Copying puts the Markdown behind the selection on the clipboard, exactly as the file has it, and
 // the selected HTML alongside for rich-text apps. Each end of the selection is traced back into its
@@ -139,10 +106,8 @@ addEventListener("copy", (event) => {
   const blocks = [...content.children].filter((block) => block.dataset.start !== undefined && range.intersectsNode(block));
   if (!blocks.length) return;
   if (isWholeContentSelected(range)) {
-    const html = document.createElement("div");
-    html.append(range.cloneContents());
     event.clipboardData.setData("text/plain", rendered.text);
-    event.clipboardData.setData("text/html", html.innerHTML);
+    event.clipboardData.setData("text/html", markdownSelectionHTML(range));
     event.preventDefault();
     return;
   }
@@ -154,10 +119,8 @@ addEventListener("copy", (event) => {
   if (lineBreak >= 0 && lineBreak < end && /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|>[ \t]?|#{1,6}[ \t]+)*$/.test(source.slice(lineStart, start)))
     start = lineStart;
   if (end <= start) return; // nothing written to copy, like a lone image: leave it to the browser
-  const html = document.createElement("div");
-  html.append(range.cloneContents());
   event.clipboardData.setData("text/plain", source.slice(start, end).replace(/\n+$/, ""));
-  event.clipboardData.setData("text/html", html.innerHTML);
+  event.clipboardData.setData("text/html", markdownSelectionHTML(range));
   event.preventDefault();
 });
 
@@ -173,7 +136,7 @@ function edge(range, block, isStart) {
     if (isStart) return block === blocks[0] ? 0 : blockStart;
     return block === blocks[blocks.length - 1] ? source.length : blockEnd;
   }
-  if (block.matches(".math") || (block.matches("pre, table") && !block.contains(other))) return isStart ? blockStart : blockEnd;
+  if (block.matches(".math") || (block.matches("pre, .code-block, table") && !block.contains(other))) return isStart ? blockStart : blockEnd;
   const spots = trace(block);
   let outer = null; // the outermost formatting this end is inside and the selection doesn't stay within
   for (let el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement; el !== block; el = el.parentElement)

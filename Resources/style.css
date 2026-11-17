@@ -16,6 +16,8 @@
   /* Notion's rgba(35, 131, 226, 0.28) over --bg, made solid so formula boxes (see below) match the
      browser's highlight exactly; just short of opaque, which the browser would lighten. */
   --selection: rgba(193, 220, 247, 0.99);
+  --selection-inactive: rgba(222, 222, 220, 0.99);
+  --selection-paint: var(--selection);
   --find: #fff3a8;
   --find-current: #ffc83d;
   --red: #eb5757;
@@ -45,6 +47,7 @@
     --bg-code: rgb(32, 32, 32);
     --divider: rgba(255, 255, 255, 0.13);
     --selection: rgba(28, 55, 81, 0.99);
+    --selection-inactive: rgba(65, 65, 65, 0.99);
     --border: rgb(47, 47, 47);
     --link-line: rgba(255, 255, 255, 0.4);
     --find: #5c4a0e;
@@ -72,7 +75,16 @@ body {
   font: 16px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
-::selection { background: var(--selection); color: var(--fg); }
+::selection { background: var(--selection-paint); color: var(--fg); }
+html.selection-inactive { --selection-paint: var(--selection-inactive); }
+/* Paint selected glyphs rather than WebKit's large rectangles between blocks. Style each text
+   node's parent too, so inline formatting keeps the same selection colors. */
+html.custom-selection #content::selection,
+html.custom-selection #content *::selection { background: transparent; }
+*::highlight(viewer-selection) { background: var(--selection-paint); color: var(--fg); }
+.size.selection-atom { background: var(--selection-paint); }
+.size.selection-atom::after { color: var(--fg); }
+img.selection-atom { outline: 2px solid var(--selection-paint); outline-offset: 2px; }
 
 /* Notion's default page width. Positioning keeps WebKit's cross-block selection inside the page. */
 article { max-width: 708px; margin: 0 auto; word-wrap: break-word; position: relative; }
@@ -161,14 +173,50 @@ pre {
   tab-size: 2;
 }
 pre code { padding: 0; border-radius: 0; color: inherit; background: none; font-size: 100%; }
-pre[data-language]::before {
+.code-block { position: relative; margin: 4px 0; border-radius: 3px; background: var(--bg-code); }
+.code-block pre { margin: 0; }
+.code-block::before {
   content: attr(data-language);
   position: absolute;
+  z-index: 1;
   top: 8px;
   left: 32px;
+  right: 104px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--fg-faint);
   font: 12px/1.5 var(--sans);
 }
+.code-copy {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  min-width: 82px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-faint);
+  font: 12px/18px var(--sans);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.code-copy::after { content: attr(data-label); }
+.code-copy:hover { background: var(--bg-inline-code); color: var(--fg); }
+.code-copy:active { background: var(--divider); }
+.code-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--fg); }
+.code-copy[data-state="copied"] { color: var(--fg); }
+.code-copy[data-state="error"] { color: var(--red); }
+.code-copy .copied-icon, .code-copy[data-state="copied"] .copy-icon { display: none; }
+.code-copy[data-state="copied"] .copied-icon { display: block; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 .hljs-comment, .hljs-quote { color: var(--tok-comment); }
 .hljs-punctuation { color: var(--tok-punctuation); }
@@ -212,9 +260,12 @@ img { max-width: 100%; }
 /* A formula selects as a whole; copying gives its TeX source (see markdown.js). */
 .katex, .katex-error { -webkit-user-select: all; user-select: all; }
 /* The browser highlights a formula piece by piece (glyphs, struts, stacked limits), which looks broken.
-   Hide that and highlight the whole formula as one box while the selection covers it (see render.js). */
+   Hide that and highlight the whole formula as one box while the selection covers it (see selection.js). */
 .katex ::selection, .katex::selection { background: transparent; }
-.katex.selected { background: var(--selection); }
+.katex.selected, .katex-error.selected { background: var(--selection-paint); color: var(--fg); }
+/* A display formula's default KaTeX box spans the page. Fit untagged formulas to their glyphs;
+   tagged equations retain KaTeX's full width to leave room for the equation number. */
+.katex-display > .katex:not(:has(.tag)) { display: inline-block; }
 /* Include tall fractions and limits in the box, without changing its size when selected. Flex
    keeps the math baseline aligned; long formulas wrap or scroll inside the available width. */
 :not(.katex-display) > .katex { display: inline-flex; max-width: 100%; overflow-x: auto; overflow-y: hidden; }

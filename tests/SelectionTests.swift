@@ -8,6 +8,7 @@ import WebKit
     let web: WKWebView
     var window: NSWindow!
     var failed = false
+    var savedCodeClipboard: [NSPasteboardItem]?
 
     init(root: URL, files: [String]) {
         self.root = root
@@ -20,7 +21,7 @@ import WebKit
     }
 
     func start() {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
         window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = web
         web.appearance = NSAppearance(named: .aqua)
@@ -33,7 +34,30 @@ import WebKit
 
     // Native responder actions test menu Select All, not just hand-built DOM ranges.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
-                               replyHandler: @escaping (Any?, String?) -> Void) {
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        if let action = message.body as? String, action.hasPrefix("codeClipboard:") {
+            switch action {
+            case "codeClipboard:save":
+                savedCodeClipboard = NSPasteboard.general.pasteboardItems?.map { item in
+                    let copy = NSPasteboardItem()
+                    for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+                    return copy
+                } ?? []
+                NSPasteboard.general.clearContents()
+                replyHandler(true, nil)
+            case "codeClipboard:read":
+                replyHandler(NSPasteboard.general.string(forType: .string), nil)
+            case "codeClipboard:restore":
+                if let saved = savedCodeClipboard {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.writeObjects(saved)
+                    savedCodeClipboard = nil
+                }
+                replyHandler(true, nil)
+            default: replyHandler(nil, "Unknown clipboard test action")
+            }
+            return
+        }
         if let drag = message.body as? [String: [Double]], let from = drag["from"], let to = drag["to"], from.count == 2, to.count == 2 {
             window.makeFirstResponder(web)
             let points: [(NSEvent.EventType, [Double])] = [(.leftMouseDown, from)] + (1...8).map { step in
@@ -65,7 +89,9 @@ import WebKit
             return copy
         } ?? []
         if action == "copy:" { NSPasteboard.general.clearContents() }
-        let sent = NSApp.sendAction(Selector(action), to: nil, from: web)
+        // Address this document explicitly: another app can take the key window during a suite.
+        // The actual native Select All / Copy implementations still run, including WebKit's async copy.
+        let sent = NSApp.sendAction(Selector(action), to: web, from: web)
         Task {
             if action == "copy:" {
                 // WebKit writes asynchronously; waiting a fixed 100 ms races large selections.
@@ -92,6 +118,16 @@ import WebKit
         Task {
             do {
                 for file in files {
+                    window.makeKeyAndOrderFront(nil)
+                    window.makeFirstResponder(web)
+                    NSApp.activate(ignoringOtherApps: true)
+                    for _ in 0..<80 {
+                        if NSApp.isActive && window.isKeyWindow { break }
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                    window.setContentSize(NSSize(width: 1200, height: 1000))
+                    web.pageZoom = 1
+                    web.appearance = NSAppearance(named: .aqua)
                     let script = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
                     let result = try await web.callAsyncJavaScript("return await (async () => {\n" + script + "\n})().catch(error => ({passed: 0, failures: [String(error.stack || error)]}))", arguments: [:], contentWorld: .page)
                     guard let report = result as? [String: Any] else { throw NSError(domain: "SelectionTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "No result from \(file)"]) }
@@ -105,7 +141,7 @@ import WebKit
                         window.setContentSize(NSSize(width: width, height: 1000))
                         web.pageZoom = shot["zoom"] as? Double ?? 1
                         web.appearance = NSAppearance(named: shot["dark"] as? Bool == true ? .darkAqua : .aqua)
-                        _ = try await web.callAsyncJavaScript(setup, arguments: [:], contentWorld: .page)
+                        let probes = try await web.callAsyncJavaScript(setup, arguments: [:], contentWorld: .page) as? [String: Any]
                         try await Task.sleep(for: .milliseconds(150))
                         let configuration = WKSnapshotConfiguration()
                         // Public snapshots omit native selection. This test-only WebKit option includes it.
@@ -118,6 +154,32 @@ import WebKit
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                         try bitmap.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent(name + ".png"))
                         print("  Snapshot: build/selection-tests/\(name).png")
+                        if let viewport = probes?["viewport"] as? [Double], viewport.count == 2,
+                           let checks = probes?["checks"] as? [[String: Any]] {
+                            var passed = 0
+                            for check in checks {
+                                guard let label = check["name"] as? String, let point = check["point"] as? [Double], point.count == 2,
+                                      let expected = check["color"] as? [Double], expected.count == 3 else { continue }
+                                let x = Int(point[0] * Double(bitmap.pixelsWide) / viewport[0])
+                                let y = Int(point[1] * Double(bitmap.pixelsHigh) / viewport[1])
+                                guard x >= 0, y >= 0, x < bitmap.pixelsWide, y < bitmap.pixelsHigh,
+                                      let color = bitmap.colorAt(x: x, y: y) else {
+                                    failed = true
+                                    print("  FAIL: \(name) / \(label): sample outside snapshot")
+                                    continue
+                                }
+                                let actual = [color.redComponent, color.greenComponent, color.blueComponent].map { Double($0) * 255 }
+                                let palettes = [expected] + (check["alternatives"] as? [[Double]] ?? [])
+                                if palettes.contains(where: { palette in
+                                    palette.count == 3 && zip(actual, palette).allSatisfy({ abs($0 - $1) <= 3 })
+                                }) { passed += 1 }
+                                else {
+                                    failed = true
+                                    print("  FAIL: \(name) / \(label): expected \(expected), got \(actual)")
+                                }
+                            }
+                            print("  Pixel checks: \(passed) of \(checks.count) passed")
+                        }
                     }
                 }
                 exit(failed ? 1 : 0)

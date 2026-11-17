@@ -16,6 +16,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Looks like a Notion page, in light and dark: Notion's colors, fonts, and page width, with its headings, to-do checkboxes, quotes, tables, and code blocks. A leading `# heading` becomes the page title.
 - Uses Liquid Glass on macOS 26 and later. The toolbar's zoom buttons and search field are glass, and the page scrolls under the toolbar. On macOS 14 and 15 the toolbar is standard.
 - Highlights code in fences that name a language and labels each block with the language, as Notion does. About 35 common languages are bundled. Fences with no language or an unknown one are labeled Plain Text.
+- Each code block has a **Copy** button that copies just its code, preserving whitespace. It stays visible when the code scrolls horizontally and briefly shows **Copied** after success.
 - Renders math with KaTeX, offline:
   - Inline: `$e^{i\pi} + 1 = 0$` or `\(x^2\)`
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
@@ -47,6 +48,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Shows JSON Lines (`.jsonl`, `.ndjson`) as a table of its objects, one row per line, or as a tree. A line that isn't JSON shows as written in red, and the rest still show.
 - Reads files that aren't UTF-8: UTF-16 with a byte order mark, or the encoding Windows used for your language before UTF-8, which Excel still saves CSV in, such as CP949 for Korean.
 - Follows the system light or dark appearance.
+- Highlights selected text without filling the empty space between paragraphs or across the page. Formulas highlight as a single fitted box, and inactive windows use a subdued selection color.
 - Loads relative image paths and hides YAML front matter.
 - Gives every heading an anchor, so `[목차](#목차)` links work.
 - Shows `<details>` as a collapsible toggle, with Markdown inside it rendered too. Find opens one to show a match.
@@ -62,7 +64,7 @@ Runs on macOS 14 or later. Building needs the macOS 26 SDK, which comes with Xco
 ./scripts/bundle.sh --install  # also copies it to /Applications
 ```
 
-Run the selection and clipboard regression checks with `./scripts/test-selection.sh`. They use a native WebKit window, exercise mouse drags and the Select All/Copy responder actions, and restore the clipboard after checking it. Visual snapshots for light/dark appearance, narrow windows, and zoom are written to `build/selection-tests/`.
+Run the selection and clipboard regression checks with `./scripts/test-selection.sh`. They use a native WebKit window, exercise mouse drags and the Select All/Copy responder actions, and restore the clipboard after checking it. Pixel checks verify that selected text is painted while page margins and code padding stay clear. Visual snapshots for light/dark appearance, narrow windows, and zoom are written to `build/selection-tests/`.
 
 To make Rear Window the default app for Markdown, select a `.md` file in Finder, choose **Get Info → Open with → Rear Window**, and click **Change All**.
 
@@ -72,9 +74,11 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 | --- | --- |
 | `Sources/RearWindow/RearWindow.swift` | App and menus, the window and find bar, and `Viewer`, which loads, watches, and searches a file |
 | `Sources/RearWindow/FindInput.swift` | Native toolbar text field that receives focus on every Find request and keeps the text caret stable while match counts update |
-| `Sources/RearWindow/SelectionWebView.swift` | Routes Select All through the page so full-file selection is distinct from a drag over the currently drawn rows |
+| `Sources/RearWindow/SelectionWebView.swift` | Routes Select All through the page and provides native clipboard writes for code block Copy buttons |
 | `Resources/index.html` | The page every window loads once |
 | `Resources/render.js` | `render()`, which hands the file to its format's script and view, and `find()` |
+| `Resources/selection.js` | Paints the native selection as text highlights and fitted formula boxes, with a native fallback for older WebKit |
+| `Resources/code-copy.js` | Adds code block Copy controls and success/error feedback without including UI in selections or clipboard HTML |
 | `Resources/markdown.js` | Markdown: marked with math and code highlighting, and copying as Markdown |
 | `Resources/table.js` | CSV and TSV: parsing, and the sortable table JSON uses too |
 | `Resources/json.js` | JSON and JSON Lines: a parser that keeps every value's place, the tree, and copying as JSON |
