@@ -49,6 +49,7 @@ struct ViewerCommands: Commands {
         }
         CommandGroup(after: .toolbar) {
             Button("Actual Size") { zoom = 1 }.keyboardShortcut("0")
+                .disabled(zoom == 1)
             Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("+")
             Button("Zoom Out") { zoom = zoomed(zoom, by: -0.1) }.keyboardShortcut("-")
         }
@@ -137,6 +138,7 @@ struct ViewerWindow: View {
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom = zoomed(zoom, by: -0.1) }
                         Divider().frame(height: 16)
                         Button("Actual Size", systemImage: "1.magnifyingglass") { zoom = 1 }
+                            .disabled(zoom == 1)
                         Divider().frame(height: 16)
                         Button("Zoom In", systemImage: "plus.magnifyingglass") { zoom = zoomed(zoom, by: 0.1) }
                     }
