@@ -51,13 +51,17 @@ struct ViewerCommands: Commands {
             Button("Actual Size") { zoom = 1 }.keyboardShortcut("0")
                 .disabled(zoom == 1)
             Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("+")
+                .disabled(zoom >= zoomRange.upperBound)
             Button("Zoom Out") { zoom = zoomed(zoom, by: -0.1) }.keyboardShortcut("-")
+                .disabled(zoom <= zoomRange.lowerBound)
         }
     }
 }
 
+private let zoomRange = 0.5...3.0
+
 func zoomed(_ zoom: Double, by step: Double) -> Double {
-    min(3, max(0.5, ((zoom + step) * 10).rounded() / 10))
+    min(zoomRange.upperBound, max(zoomRange.lowerBound, ((zoom + step) * 10).rounded() / 10))
 }
 
 /// A file the app shows, read-only. The window reads and watches the file itself (see Viewer),
@@ -136,11 +140,13 @@ struct ViewerWindow: View {
                 ToolbarItem {
                     HStack(spacing: 2) { // dividers between the buttons, as in Preview
                         Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom = zoomed(zoom, by: -0.1) }
+                            .disabled(zoom <= zoomRange.lowerBound)
                         Divider().frame(height: 16)
                         Button("Actual Size", systemImage: "1.magnifyingglass") { zoom = 1 }
                             .disabled(zoom == 1)
                         Divider().frame(height: 16)
                         Button("Zoom In", systemImage: "plus.magnifyingglass") { zoom = zoomed(zoom, by: 0.1) }
+                            .disabled(zoom >= zoomRange.upperBound)
                     }
                     .labelStyle(.iconOnly)
                 }
@@ -160,6 +166,7 @@ struct ViewerWindow: View {
             .background {
                 // The menu shows ⌘+ (Shift-=); this also accepts plain ⌘=, which is what most people press.
                 Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("=").opacity(0).accessibilityHidden(true)
+                    .disabled(zoom >= zoomRange.upperBound)
             }
     }
 }
