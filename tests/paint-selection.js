@@ -90,7 +90,8 @@ textSample('HTML flex text is painted',content.querySelector('.flex-fixture > sp
 const display=content.querySelector('.katex-display > .katex').getBoundingClientRect();
 sample('display formula width stays tight',page.right-10,display.top+display.height/2,background);
 const pre=content.querySelector('pre').getBoundingClientRect();
-if(pre.top+10<innerHeight)sample('code padding stays clear',pre.right-10,pre.top+10,rgb(getComputedStyle(content.querySelector('pre')).backgroundColor));
+// Sample away from the Copy button, whose hover paint depends on the system pointer position.
+if(pre.top+10<innerHeight)sample('code padding stays clear',pre.right-110,pre.top+10,rgb(getComputedStyle(content.querySelector('pre')).backgroundColor));
 return {viewport:[innerWidth,innerHeight],checks};`;
 const snapshots = [
   {name:'paint-wide',script,width:1200},

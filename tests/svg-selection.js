@@ -47,11 +47,19 @@ check('viewBox-only SVG reports its coordinate size', reset(bare).summary, 'SVG 
 check('SVG without an explicit namespace previews', await decoded());
 selectAllContent();
 check('namespace repair does not alter the copied file', copy().getData('text/plain'), bare);
-reset('<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><text y="20">한글</text></svg>');
+const legacySVG = '<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><text y="20">한글</text></svg>';
+reset(legacySVG);
 check('XML originally decoded from UTF-16 previews', await decoded());
+check('Preview uses the encoding of the normalized image bytes', decodeURIComponent(content.querySelector('img').src).includes('encoding="UTF-8"'));
+selectAllContent();
+check('Preview keeps the original XML declaration on copy', copy().getData('text/plain'), legacySVG);
 check('physical SVG units are converted to CSS pixels', reset('<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="2.54cm"/>').summary, 'SVG · 96 × 96');
 check('one absolute dimension can use the viewBox ratio', reset('<svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 1000 500"/>').summary, 'SVG · 100 × 50');
 check('relative dimensions retain viewBox metadata', reset('<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0,0,800,400"/>').summary, 'SVG · viewBox 800 × 400');
+check('relative dimensions use the viewBox size', content.querySelector('img').style.height, '400px');
+check('an absolute height sizes the preview without width or a viewBox', reset('<svg xmlns="http://www.w3.org/2000/svg" height="+64"/>').view, 'preview');
+check('the declared height remains in CSS pixels', content.querySelector('img').style.height, '64px');
+check('an element named parsererror within an SVG is valid XML', reset('<svg xmlns="http://www.w3.org/2000/svg"><parsererror/></svg>').view, 'preview');
 check('unspecified dimensions have a useful summary', reset('<svg xmlns="http://www.w3.org/2000/svg"/>').summary, 'SVG image');
 
 for (const [name, text] of [

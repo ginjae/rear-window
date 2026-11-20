@@ -10,12 +10,13 @@ const formats = {};
 let shown = {}; // the format and view on screen
 let rendered = null; // identical file notifications must not destroy the user's selection
 let wholeSelection = null;
+const readingPositions = new Map();
 
 // Native Select All (including the menu) calls this. A drag across one mounted page is different:
 // copying it must not silently include thousands of rows that the user never selected.
 function selectAllContent() {
   const range = document.createRange();
-  range.selectNodeContents(content);
+  range.selectNodeContents(content.querySelector("pre.source") ?? content);
   const selection = getSelection();
   selection.removeAllRanges();
   selection.addRange(range);
@@ -51,31 +52,58 @@ addEventListener("copy", (event) => {
   event.preventDefault();
 });
 
+function resetDocument() {
+  shown = {};
+  rendered = wholeSelection = paged = beforeSearch = null;
+  readingPositions.clear();
+  getSelection().removeAllRanges();
+  content.replaceChildren();
+  copyStatus.textContent = "";
+  delete document.body.dataset.view;
+  document.querySelector("base").removeAttribute("href");
+  resetFind();
+  scrollTo(0, 0);
+}
+
 // base is the file's URL, so relative links and images resolve next to it.
 // Returns what Viewer.swift needs for the toolbar: the views offered, the one shown, and the summary.
 function render(text, base, format, view) {
-  text = text.replace(/\r\n?/g, "\n");
-  if (rendered?.text === text && rendered.base === base && shown.format === format) {
-    const nextView = view in rendered.views ? view : Object.keys(rendered.views)[0];
-    if (nextView === shown.view)
-      return { summary: rendered.summary, views: Object.keys(rendered.views), view: nextView, found: [current + 1, before + matches.length + after] };
-  }
+  const sameFile = rendered?.base === base && shown.format === format;
+  // Reuse the parsed document when only the view changes.
+  const { summary, views } = sameFile && rendered.text === text ? rendered : formats[format](text);
+  if (!Object.hasOwn(views, view)) view = Object.keys(views)[0];
+  if (sameFile && rendered.text === text && shown.view === view)
+    return { summary, views: Object.keys(views), view, found: [current + 1, before + matches.length + after] };
+
+  if (sameFile) readingPositions.set(shown.view, readingPosition());
+  else readingPositions.clear();
   document.querySelector("base").href = base;
   wholeSelection = null;
-  const { summary, views } = formats[format](text);
-  if (!(view in views)) view = Object.keys(views)[0];
-  // A reload keeps the reading position; another view starts at the top.
-  const [x, y] = shown.format === format && shown.view === view ? [scrollX, scrollY] : [0, 0];
+  getSelection().removeAllRanges();
+  copyStatus.textContent = "";
   shown = { format, view };
   document.body.dataset.view = view;
   paged = beforeSearch = null;
   views[view]();
+  const { x = 0, y = 0, item, top } = readingPositions.get(view) ?? {};
+  let restoreY = y;
+  if (paged && item !== undefined && paged.length) {
+    const index = Math.min(item, paged.length - 1);
+    drawAround(index);
+    restoreY = scrollY + paged.parent.children[index - paged.from].getBoundingClientRect().top - top;
+  }
   prepareSelection();
-  rendered = { text, base, summary, views };
+  const generation = rendered = { text, base, summary, views };
   refreshFind();
-  scrollTo(x, y);
-  // Again once images have their size.
-  Promise.all([...content.querySelectorAll("img")].map((img) => img.decode().catch(() => {}))).then(() => scrollTo(x, y));
+  scrollTo(x, restoreY);
+  // A late image may make a clamped reading position reachable. Respect newer views and scrolling.
+  const [initialX, initialY] = [scrollX, scrollY];
+  const images = [...content.querySelectorAll("img")].filter((img) => !img.complete);
+  if (images.length && (initialX < x || initialY < restoreY)) {
+    Promise.allSettled(images.map((img) => img.decode())).then(() => {
+      if (rendered === generation && scrollX === initialX && scrollY === initialY) scrollTo(x, restoreY);
+    });
+  }
   return { summary, views: Object.keys(views), view, found: [current + 1, before + matches.length + after] };
 }
 
@@ -85,15 +113,27 @@ const count = (n, noun) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" :
 // The file as written, highlighted when highlight.js knows the language and the file is small
 // enough to highlight quickly. A problem's position, if given, is marked instead.
 function showSource(text, language, problem) {
-  const code = problem
-    ? escapeHTML(text.slice(0, problem.at)) + `<mark class="problem">${escapeHTML(text[problem.at] ?? " ")}</mark>` + escapeHTML(text.slice(problem.at + 1))
-    : language && text.length < 1e6 ? hljs.highlight(text, { language }).value : escapeHTML(text);
-  content.innerHTML = `<pre class="source"><code class="hljs">${code}</code></pre>`;
+  content.innerHTML = '<pre class="source"><code class="hljs"></code></pre>';
+  const code = content.querySelector("code");
   if (problem) {
-    const before = text.slice(0, problem.at).split("\n");
+    const at = Math.min(Math.max(problem.at, 0), text.length);
+    const character = String.fromCodePoint(text.codePointAt(at) ?? 32);
+    const mark = document.createElement("mark");
+    mark.className = "problem";
+    if (at < text.length) mark.textContent = character;
+    else mark.classList.add("end-of-source");
+    code.append(text.slice(0, at), mark, text.slice(at + character.length));
+    const before = text.slice(0, at).split(/\r\n?|\n/);
     const where = `Line ${before.length}, column ${before.at(-1).length + 1}`;
     content.insertAdjacentHTML("afterbegin", `<p class="problem">${where}: ${escapeHTML(problem.message)}</p>`);
+  } else if (language && hljs.getLanguage(language) && text.length < 100_000 && !text.includes("\0")) {
+    // HTML parsing normally changes CR and CRLF to LF, even inside highlighted tokens.
+    code.innerHTML = hljs.highlight(text, { language }).value.replace(/\r/g, "&#13;");
+    if (code.textContent !== text) code.textContent = text;
+  } else {
+    code.textContent = text;
   }
+  prepareCodeBlocks(content.querySelectorAll("pre.source"), text);
 }
 
 // A long list, like a table's rows or a tree's top level, is in the page a thousand items at a time,
@@ -101,6 +141,19 @@ function showSource(text, language, problem) {
 // draws more, and find draws its way to a match.
 const PAGE = 1000;
 let paged = null; // the list on screen: { parent, length, html(i), text(i), from, to, texts }
+
+function readingPosition() {
+  const position = { x: scrollX, y: scrollY };
+  if (!paged?.parent.children.length || scrollY === 0) return position;
+  const rows = paged.parent.children;
+  let low = 0, high = rows.length - 1;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid].getBoundingClientRect().bottom <= 0) low = mid + 1;
+    else high = mid;
+  }
+  return { ...position, item: paged.from + low, top: rows[low].getBoundingClientRect().top };
+}
 
 // list: { length, html(i), text(i) }, where text(i) is what the i-th item's html shows, with a line
 // break wherever search() puts one, between rows and cells. Items are made only as they're needed.
@@ -156,44 +209,68 @@ let findQuery = "", matches = [], current = -1, before = 0, after = 0;
 // this to build what holds the lowercased needle before the page is searched.
 let beforeSearch = null;
 
-function find(query, backwards) {
+function resetFind() {
+  findQuery = "";
+  matches = [];
+  current = -1;
+  before = after = 0;
+  paint();
+  return [0, 0];
+}
+
+function find(query, backwards, advance = true) {
+  if (!query) return resetFind();
   if (query !== findQuery) {
     findQuery = query;
     current = -1;
     searchAll();
   }
   const n = before + matches.length + after;
+  if (current >= 0 && !advance) return [current + 1, n];
   if (n) current = current < 0 ? (backwards ? n - 1 : 0) : (current + (backwards ? n - 1 : 1)) % n;
   if (n && (current < before || current >= before + matches.length)) {
-    drawAround(itemWith(current));
-    searchAll();
+    const item = itemWith(current);
+    if (item !== undefined) {
+      drawAround(item);
+      searchAll();
+    }
   }
   const match = matches[current - before];
   // Open any collapsed <details> around the match, as Safari's find does.
   for (let el = match?.startContainer.parentElement; el; el = el.parentElement?.closest("details"))
     if (el.matches("details:not([open])")) el.open = true;
   paint();
-  const rect = match?.getBoundingClientRect();
-  // Bring the match a third of the way down the window, and into view across a wide table.
-  if (rect) scrollBy(rect.left < 0 || rect.right > innerWidth ? rect.left - innerWidth / 3 : 0, rect.top - innerHeight / 3);
-  return [current + 1, n];
+  if (match) revealMatch(match);
+  return [current + 1, before + matches.length + after];
+}
+
+function revealMatch(match) {
+  // Code blocks and Markdown tables scroll independently of the page.
+  for (let el = match.startContainer.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (el.scrollWidth <= el.clientWidth || !["auto", "scroll"].includes(getComputedStyle(el).overflowX)) continue;
+    const box = el.getBoundingClientRect();
+    const rect = match.getBoundingClientRect();
+    if (rect.left < box.left || rect.right > box.left + el.clientWidth)
+      el.scrollLeft += rect.left - box.left - el.clientWidth / 3;
+  }
+  const rect = match.getBoundingClientRect();
+  scrollBy(rect.left < 0 || rect.right > innerWidth ? rect.left - innerWidth / 3 : 0, rect.top - innerHeight / 3);
 }
 
 // The paged item that holds the k-th match, which isn't drawn.
 function itemWith(k) {
+  if (!paged) return;
   const needle = findQuery.toLowerCase();
-  let i = 0;
-  if (k >= before) {
-    k -= before + matches.length;
-    i = paged.to;
+  const preceding = k < before;
+  if (!preceding) k -= before + matches.length;
+  for (let i = preceding ? 0 : paged.to; i < (preceding ? paged.from : paged.length); i++) {
+    if ((k -= occurrences(i, needle)) < 0) return i;
   }
-  while ((k -= occurrences(i, needle)) >= 0) i++;
-  return i;
 }
 
 // Finds the query again in what's now on screen, keeping the current match's place if it can.
 function refreshFind() {
-  if (!findQuery) return;
+  if (!findQuery) return resetFind();
   searchAll();
   const n = before + matches.length + after;
   current = n ? Math.min(Math.max(current, 0), n - 1) : -1;
@@ -216,9 +293,10 @@ function search(query) {
   if (!query) return [];
   const nodes = []; // [text node, offset of its first character in text]
   let text = "";
+  // Exclude Source diagnostics and KaTeX's hidden MathML duplicate.
+  const ignored = shown.view === "source" ? "p.problem" : ".katex-mathml, [hidden]";
   const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
-    // KaTeX keeps a hidden MathML copy of every formula; search only what's on screen.
-    acceptNode: (node) => (node.parentElement.closest(".katex-mathml") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (node) => node.length && !node.parentElement.closest(ignored) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
   });
   let cell = null;
   while (walker.nextNode()) {
@@ -230,23 +308,48 @@ function search(query) {
     nodes.push([walker.currentNode, text.length]);
     text += walker.currentNode.data;
   }
-  const at = (offset) => {
-    let i = nodes.length - 1;
-    while (nodes[i][1] > offset) i--;
-    return [nodes[i][0], offset - nodes[i][1]];
+  const at = (offset, end = false) => {
+    // A range ending at the boundary of two nodes must end in the preceding node.
+    const target = end ? offset - 1 : offset;
+    let low = 0, high = nodes.length;
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1;
+      if (nodes[mid][1] <= target) low = mid;
+      else high = mid;
+    }
+    const [node, start] = nodes[low];
+    if (target >= start && target < start + node.length) return [node, offset - start];
   };
   const haystack = text.toLowerCase(), needle = query.toLowerCase(), found = [];
+  // Some letters expand when lowercased (for example İ becomes i + combining dot).
+  // Map folded offsets back to UTF-16 offsets for DOM ranges when that happens.
+  let offsets;
+  if (haystack.length !== text.length) {
+    offsets = new Uint32Array(haystack.length * 2);
+    let offset = 0, folded = 0;
+    for (const char of text) {
+      const length = char.toLowerCase().length;
+      for (let i = 0; i < length; i++) {
+        offsets[folded++] = offset;
+        offsets[folded++] = offset + char.length;
+      }
+      offset += char.length;
+    }
+  }
   for (let i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length)) {
+    const start = at(offsets?.[i * 2] ?? i);
+    const end = at(offsets?.[(i + needle.length) * 2 - 1] ?? i + needle.length, true);
+    if (!start || !end) continue;
     const range = new Range();
-    range.setStart(...at(i));
-    range.setEnd(...at(i + needle.length));
+    range.setStart(...start);
+    range.setEnd(...end);
     found.push(range);
   }
   return found;
 }
 
 function paint() {
-  if (!CSS.highlights) return; // WebKit before Safari 17.2
+  if (!CSS.highlights || typeof Highlight === "undefined") return; // WebKit before Safari 17.2
   // Drop only our find highlights: selection has its own highlight in the same registry.
   CSS.highlights.delete("find");
   CSS.highlights.delete("find-current");
@@ -282,6 +385,14 @@ addEventListener("click", (e) => {
   const a = e.target.closest('a[href^="#"]');
   if (a) {
     e.preventDefault();
-    document.getElementById(decodeURIComponent(a.hash.slice(1)))?.scrollIntoView();
+    const fragment = a.getAttribute("href").slice(1);
+    if (!fragment) return scrollTo(0, 0);
+    let id;
+    try { id = decodeURIComponent(fragment); }
+    catch { id = fragment; }
+    const target = content.querySelector(`#${CSS.escape(id)}`);
+    if (!target) return;
+    for (let el = target.parentElement?.closest("details"); el; el = el.parentElement?.closest("details")) el.open = true;
+    target.scrollIntoView();
   }
 });

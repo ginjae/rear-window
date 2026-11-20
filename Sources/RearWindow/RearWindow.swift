@@ -35,9 +35,11 @@ struct ViewerCommands: Commands {
             Menu("Find") {
                 Button("Find…") { viewer?.focusSearch() }.keyboardShortcut("f")
                 Button("Find Next") { viewer?.find() }.keyboardShortcut("g")
+                    .disabled(viewer?.query.isEmpty != false)
                 Button("Find Previous") { viewer?.find(backwards: true) }.keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(viewer?.query.isEmpty != false)
             }
-            .disabled(viewer == nil)
+            .disabled(viewer == nil || viewer?.errorMessage != nil)
         }
         CommandGroup(before: .toolbar) {
             ForEach(Array(PageView.allCases.enumerated()), id: \.element) { index, view in
@@ -98,7 +100,7 @@ enum Format: String {
 
 /// The ways render.js can show a data file. Each format offers some of them.
 enum PageView: String, CaseIterable {
-    case table, tree, source, preview
+    case table, tree, source, preview, document
 
     var title: String { rawValue.capitalized }
     var menuTitle: String { "as \(title)" } // as Finder's View menu has "as Icons", "as List"
@@ -108,6 +110,7 @@ enum PageView: String, CaseIterable {
         case .tree: "list.bullet.indent"
         case .source: "chevron.left.forwardslash.chevron.right"
         case .preview: "photo"
+        case .document: "doc.richtext"
         }
     }
 }
@@ -122,6 +125,20 @@ struct ViewerWindow: View {
     var body: some View {
         WebView(webView: viewer.webView)
             .underToolbar(viewer.webView)
+            .accessibilityHidden(viewer.errorMessage != nil)
+            .overlay {
+                if let error = viewer.errorMessage {
+                    ContentUnavailableView {
+                        Label("Unable to Display File", systemImage: "doc.badge.exclamationmark")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Reload") { viewer.retry() }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.background)
+                }
+            }
             .toolbar {
                 if viewer.views.count > 1 {
                     ToolbarItem {
@@ -159,7 +176,6 @@ struct ViewerWindow: View {
                 }
             }
             .navigationSubtitle(viewer.summary)
-            .onChange(of: viewer.query) { viewer.find() }
             .focusedSceneObject(viewer)
             .onChange(of: fileURL, initial: true) { viewer.fileURL = fileURL }
             .onChange(of: zoom, initial: true) { viewer.webView.pageZoom = zoom }
@@ -218,6 +234,7 @@ struct SearchField: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .disabled(viewer.errorMessage != nil)
     }
 }
 
@@ -243,124 +260,360 @@ struct WebView: NSViewRepresentable {
 /// outside the viewer.
 @MainActor
 final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
-    private static let page = Bundle.main.url(forResource: "index", withExtension: "html")!
-
+    private let page = Bundle.main.url(forResource: "index", withExtension: "html")
     let webView = SelectionWebView()
-    var fileURL: URL? { didSet { if fileURL != oldValue { watch(); render() } } }
-    @Published var query = "" // an empty query clears the highlights and the count
+    var fileURL: URL? { didSet { if fileURL != oldValue { openFile() } } }
+    @Published var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            findStatus = ""
+            findRequests = [.update]
+            schedulePageUpdate()
+        }
+    }
     @Published private(set) var findStatus = ""
     @Published private(set) var focusRequests = 0
-    @Published private(set) var summary = "" // for the window's subtitle, like "1,204 rows, 8 columns"
-    @Published private(set) var views: [PageView] = [] // what the file can be shown as; none for Markdown
+    @Published private(set) var summary = ""
+    @Published private(set) var views: [PageView] = []
     @Published private(set) var view: PageView?
+    @Published private(set) var errorMessage: String?
+
+    private enum FindRequest: Equatable { case update, step(backwards: Bool) }
+    private var findRequests: [FindRequest] = []
+    private var preferredView: PageView?
+    private var text: String?
+    private var readError: String?
     private var loaded = false
-    private var pending: Task<Void, Error>?
-    private nonisolated(unsafe) var watcher: DispatchSourceFileSystemObject?
+    private var displayed = false
+    private var triedProcessRecovery = false
+    private var navigation: WKNavigation?
+    private var pageTask: Task<Void, Never>?
+    private var needsRender = false
+    private var renderRevision = 0
+    private var readTask: Task<Void, Never>?
+    private var readRevision = 0
+    private var pendingChange: Task<Void, Never>?
+    private var directoryWatcher: DispatchSourceFileSystemObject?
+    private var fileWatcher: DispatchSourceFileSystemObject?
+    private var watchedFile: FileIdentity?
 
     override init() {
         super.init()
         webView.navigationDelegate = self
-        webView.setValue(false, forKey: "drawsBackground") // show the window background, no white flash in dark mode
-        webView.loadFileURL(Self.page, allowingReadAccessTo: URL(fileURLWithPath: "/")) // "/" so documents can show local images
+        webView.setValue(false, forKey: "drawsBackground") // no white flash in dark mode
+        loadPage()
     }
 
-    deinit { watcher?.cancel() }
+    deinit {
+        fileWatcher?.cancel()
+        directoryWatcher?.cancel()
+        pendingChange?.cancel()
+        readTask?.cancel()
+        pageTask?.cancel()
+    }
 
     func focusSearch() { focusRequests += 1 }
 
     func show(_ view: PageView?) {
         guard let view, view != self.view, views.contains(view) else { return }
+        preferredView = view
         self.view = view
-        render()
+        requestRender()
     }
 
-    /// Moves to the next (or previous) match of `query`, highlighting all of them.
     func find(backwards: Bool = false) {
-        let query = query
-        Task {
-            let result = try? await webView.callAsyncJavaScript(
-                "return find(query, backwards)", arguments: ["query": query, "backwards": backwards], contentWorld: .page)
-            showFindStatus(result)
+        guard !query.isEmpty else { return }
+        findRequests.append(.step(backwards: backwards))
+        schedulePageUpdate()
+    }
+
+    func retry() {
+        triedProcessRecovery = false
+        if !loaded { loadPage() }
+        watchDirectory()
+        watchFile()
+        readFile()
+    }
+
+    private func loadPage() {
+        guard let page else {
+            errorMessage = "Rear Window’s display resources are missing. Rebuild or reinstall the app."
+            return
         }
+        loaded = false
+        displayed = false
+        findRequests = [.update]
+        navigation = webView.loadFileURL(page, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+    }
+
+    private func openFile() {
+        preferredView = nil
+        text = nil
+        readError = nil
+        pendingChange?.cancel()
+        clearDocumentState()
+        requestRender()
+        watchDirectory()
+        watchFile()
+        readFile()
+    }
+
+    private func readFile() {
+        readTask?.cancel()
+        readRevision += 1
+        guard let fileURL else { return }
+        let revision = readRevision
+        readTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = Result { Self.text(of: try Data(contentsOf: fileURL)) }
+            guard !Task.isCancelled else { return }
+            await self?.didRead(result, revision: revision)
+        }
+    }
+
+    private func didRead(_ result: Result<String, Error>, revision: Int) {
+        guard revision == readRevision else { return }
+        switch result {
+        case .success(let text):
+            self.text = text
+            readError = nil
+        case .failure(let error):
+            text = nil
+            readError = error.localizedDescription
+        }
+        requestRender()
+    }
+
+    private func requestRender() {
+        renderRevision += 1
+        needsRender = true
+        schedulePageUpdate()
+    }
+
+    private func schedulePageUpdate() {
+        guard loaded, pageTask == nil, needsRender || (displayed && !findRequests.isEmpty) else { return }
+        // WebKit returns asynchronously. Keep mutations ordered so a late Find result or an older
+        // render cannot restore controls for the wrong query or view.
+        pageTask = Task { [weak self] in await self?.updatePage() }
+    }
+
+    private func updatePage() async {
+        defer {
+            pageTask = nil
+            schedulePageUpdate()
+        }
+        while loaded && !Task.isCancelled {
+            if needsRender {
+                needsRender = false
+                displayed = await render(revision: renderRevision)
+            } else if displayed && !findRequests.isEmpty {
+                await search(findRequests.removeFirst(), query: query)
+            } else {
+                return
+            }
+        }
+    }
+
+    private func render(revision: Int) async -> Bool {
+        guard let fileURL, let text else {
+            clearDocumentState()
+            errorMessage = readError
+            await resetDocument()
+            return false
+        }
+        let arguments = ["text": text, "base": fileURL.absoluteString,
+                         "format": (Format(fileURL) ?? .markdown).rawValue,
+                         "view": preferredView?.rawValue ?? ""]
+        let result = try? await webView.callAsyncJavaScript(
+            "return render(text, base, format, view)", arguments: arguments, contentWorld: .page)
+        guard loaded, revision == renderRevision else { return false }
+        guard let shown = result as? [String: Any], let offered = shown["views"] as? [String] else {
+            clearDocumentState()
+            errorMessage = "The file was read, but the preview could not be rendered."
+            await resetDocument()
+            return false
+        }
+        views = offered.compactMap(PageView.init)
+        view = (shown["view"] as? String).flatMap(PageView.init)
+        if preferredView == nil, views.count > 1 { preferredView = view }
+        summary = shown["summary"] as? String ?? ""
+        errorMessage = nil
+        triedProcessRecovery = false
+        if findRequests.isEmpty { showFindStatus(shown["found"]) }
+        return true
+    }
+
+    private func resetDocument() async {
+        if findRequests.first != .update { findRequests.insert(.update, at: 0) }
+        _ = try? await webView.callAsyncJavaScript("resetDocument()", arguments: [:], contentWorld: .page)
+    }
+
+    private func search(_ request: FindRequest, query: String) async {
+        let backwards: Bool
+        let advance: Bool
+        switch request {
+        case .update: (backwards, advance) = (false, false)
+        case .step(let reverse): (backwards, advance) = (reverse, true)
+        }
+        let revision = renderRevision
+        let result = try? await webView.callAsyncJavaScript(
+            "return query ? find(query, backwards, advance) : resetFind()",
+            arguments: ["query": query, "backwards": backwards, "advance": advance], contentWorld: .page)
+        if loaded, revision == renderRevision, self.query == query { showFindStatus(result) }
     }
 
     private func showFindStatus(_ result: Any?) {
-        guard let position = result as? [Int], position.count == 2 else { return }
-        findStatus = query.isEmpty ? "" : position[1] == 0 ? "No results" : "\(position[0]) of \(position[1])"
+        guard !query.isEmpty, let position = result as? [Int], position.count == 2 else {
+            findStatus = ""
+            return
+        }
+        findStatus = position[1] == 0 ? "No results" : "\(position[0]) of \(position[1])"
     }
 
-    private func render() {
-        guard loaded, let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
-        let arguments = ["text": Self.text(of: data), "base": fileURL.absoluteString,
-                         "format": (Format(fileURL) ?? .markdown).rawValue, "view": view?.rawValue ?? ""]
-        Task {
-            let result = try? await webView.callAsyncJavaScript(
-                "return render(text, base, format, view)", arguments: arguments, contentWorld: .page)
-            guard let shown = result as? [String: Any] else { return }
-            views = (shown["views"] as? [String] ?? []).compactMap(PageView.init)
-            view = (shown["view"] as? String).flatMap(PageView.init)
-            summary = shown["summary"] as? String ?? ""
-            showFindStatus(shown["found"])
-        }
+    private func clearDocumentState() {
+        views = []
+        view = nil
+        summary = ""
+        findStatus = ""
     }
 
     /// A file's text: UTF-8, or UTF-16 with a byte order mark, or else the encoding Windows used for
     /// the user's language before UTF-8, which Excel still saves CSV in (CP949 for Korean).
-    static func text(of data: Data) -> String {
-        let encodings = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) ? [.utf16] : [.utf8, legacyEncoding]
+    nonisolated static func text(of data: Data) -> String {
+        let encodings: [String.Encoding]
+        if data.starts(with: [0xFF, 0xFE, 0, 0]) || data.starts(with: [0, 0, 0xFE, 0xFF]) {
+            encodings = [.utf32]
+        } else if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            encodings = [.utf16]
+        } else {
+            encodings = [.utf8, legacyEncoding]
+        }
         for encoding in encodings {
             if let text = String(data: data, encoding: encoding) { return text }
         }
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static let legacyEncoding: String.Encoding = {
+    private nonisolated static let legacyEncoding: String.Encoding = {
         let codePages: [(language: String, codePage: UInt32)] = [("ko", 949), ("ja", 932), ("zh-Hans", 936), ("zh-Hant", 950)]
         let codePage = Locale.preferredLanguages.lazy.compactMap { preferred in
             codePages.first { preferred.hasPrefix($0.language) }?.codePage
-        }.first ?? 1252 // Western European
+        }.first ?? 1252
         return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringConvertWindowsCodepageToEncoding(codePage)))
     }()
 
-    private func watch() {
-        watcher?.cancel()
-        watcher = nil
-        guard let fileURL else { return }
-        let fd = open(fileURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename], queue: .main)
-        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.fileChanged() } }
+    private struct FileIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ metadata: stat) {
+            device = metadata.st_dev
+            inode = metadata.st_ino
+        }
+    }
+
+    private func watchDirectory() {
+        directoryWatcher?.cancel()
+        directoryWatcher = nil
+        guard let directory = fileURL?.deletingLastPathComponent(), let fd = openForWatching(directory) else { return }
+        directoryWatcher = watch(fd, events: [.write, .delete, .rename, .revoke]) { [weak self] in
+            guard let self, let fileURL else { return }
+            var metadata = stat()
+            let current = stat(fileURL.path, &metadata) == 0 ? FileIdentity(metadata) : nil
+            if current != watchedFile { fileChanged() }
+        }
+    }
+
+    private func watchFile() {
+        fileWatcher?.cancel()
+        fileWatcher = nil
+        watchedFile = nil
+        guard let fileURL, let fd = openForWatching(fileURL) else { return }
+        var metadata = stat()
+        if fstat(fd, &metadata) == 0 { watchedFile = FileIdentity(metadata) }
+        fileWatcher = watch(fd, events: [.write, .extend, .attrib, .delete, .rename, .revoke]) { [weak self] in
+            self?.fileChanged()
+        }
+    }
+
+    private func openForWatching(_ url: URL) -> CInt? {
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
+        return fd >= 0 ? fd : nil
+    }
+
+    private func watch(_ fd: CInt, events: DispatchSource.FileSystemEvent,
+                       onChange: @escaping @MainActor @Sendable () -> Void) -> DispatchSourceFileSystemObject {
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: events, queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
         source.setCancelHandler { close(fd) }
         source.resume()
-        watcher = source
+        return source
     }
 
     private func fileChanged() {
-        pending?.cancel()
-        pending = Task {
-            try await Task.sleep(for: .milliseconds(100)) // let the editor finish writing; also merges bursts of events
-            watch() // editors that save atomically replace the file, so watch whatever is at the path now
-            render()
+        pendingChange?.cancel()
+        pendingChange = Task { [weak self] in
+            // Wait for the editor to finish, then attach to the new inode after an atomic save.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            watchFile()
+            readFile()
         }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === self.navigation else { return }
         loaded = true
-        render()
+        requestRender()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        pageLoadFailed(navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        pageLoadFailed(navigation)
+    }
+
+    private func pageLoadFailed(_ navigation: WKNavigation?) {
+        guard navigation === self.navigation else { return }
+        loaded = false
+        displayed = false
+        clearDocumentState()
+        errorMessage = "Rear Window’s display page could not be loaded."
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loaded = false
+        displayed = false
+        renderRevision += 1
+        if !triedProcessRecovery {
+            triedProcessRecovery = true
+            loadPage()
+        } else {
+            clearDocumentState()
+            errorMessage = "The rendering process stopped unexpectedly."
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        // Only our own page loads in the view; nothing in a document can navigate it away.
-        guard action.navigationType == .linkActivated else { return url == Self.page ? .allow : .cancel }
+        if action.navigationType != .linkActivated {
+            return action.targetFrame?.isMainFrame == true && url == page ? .allow : .cancel
+        }
+        guard action.sourceFrame.isMainFrame, webView.url == page else { return .cancel }
         switch url.scheme {
         case "http", "https", "mailto":
             NSWorkspace.shared.open(url)
-        case "file" where Format(url) != nil:
-            _ = try? await NSDocumentController.shared.openDocument(withContentsOf: url, display: true)
-        case "file":
-            NSWorkspace.shared.activateFileViewerSelecting([url]) // reveal, never launch, other local files
+        case "file" where url.host == nil || url.host == "" || url.host == "localhost":
+            let target = URL(fileURLWithPath: url.path)
+            if Format(target) != nil && !target.hasDirectoryPath {
+                Task {
+                    do { _ = try await NSDocumentController.shared.openDocument(withContentsOf: target, display: true) }
+                    catch { NSApp.presentError(error) }
+                }
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([target])
+            }
         default:
             break
         }

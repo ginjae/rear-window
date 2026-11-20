@@ -4,7 +4,7 @@ formats.csv = (text) => delimited(text, sniffDelimiter(text));
 formats.tsv = (text) => delimited(text, "\t");
 
 function delimited(text, delimiter) {
-  const [header = [], ...rows] = parseDelimited(text, delimiter);
+  const [header = [], ...rows] = parseDelimited(text.replace(/^\uFEFF/, ""), delimiter);
   const width = rows.reduce((n, row) => Math.max(n, row.length), header.length);
   return {
     summary: `${count(rows.length, "row")}, ${count(width, "column")}`,
@@ -18,31 +18,73 @@ function delimited(text, delimiter) {
 // How the table shows a field, and sorts by it: a field that reads as a number sorts as one.
 const delimitedField = {
   html: (value) => (value ? escapeHTML(value) : ""),
-  key: (value) => (!value ? undefined : NUMBER.test(value) ? Number(value.replace(/[,%\s]/g, "")) : value),
-  text: (value) => value ?? "",
+  key: (value) => (!value ? undefined : NUMBER.test(value) ? decimalKey(value.replace(/[,%\s]/g, "")) : value),
+  text: (value) => value?.replace(/\r\n?/g, "\n") ?? "",
+  copy: (value) => value ?? "",
 };
 
 // 42, -3.5, 1,234,567, 1e-9, 12%
 const NUMBER = /^\s*[-+]?(?=[.\d])(?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?%?\s*$/;
 
+// Decimal sort keys preserve the order of large integers and exponents without floating-point rounding.
+function decimalKey(text) {
+  const [, sign, whole, fraction = "", exponent = "0"] = /^([-+]?)(\d*)(?:\.(\d+))?(?:e([-+]?\d+))?$/i.exec(text);
+  const digits = (whole + fraction).replace(/^0+/, "");
+  return {
+    text,
+    sign: digits ? (sign === "-" ? -1 : 1) : 0,
+    magnitude: digits ? BigInt(exponent) + BigInt(digits.length - fraction.length) : 0n,
+    digits: digits.replace(/0+$/, ""),
+  };
+}
+
+function compareDecimals(a, b) {
+  if (a.sign !== b.sign) return a.sign - b.sign;
+  if (a.magnitude !== b.magnitude) return a.sign * (a.magnitude < b.magnitude ? -1 : 1);
+  return a.sign * (a.digits === b.digits ? 0 : a.digits < b.digits ? -1 : 1);
+}
+
 // What separates a CSV file's fields: a comma, or the semicolon Excel writes where the comma is the
-// decimal mark, or a tab. Whichever splits the first line most, ignoring quoted text.
+// decimal mark, or a tab. Count separators in the first record, including a multiline header.
 function sniffDelimiter(text) {
-  const line = text.slice(0, text.indexOf("\n") >>> 0).replace(/"[^"]*"/g, "");
-  return [";", "\t"].reduce((best, d) => (line.split(d).length > line.split(best).length ? d : best), ",");
+  const counts = { ",": 0, ";": 0, "\t": 0 };
+  let fieldStart = true, quoted = false, recordStarted = false;
+  for (let i = text.charCodeAt(0) === 0xFEFF ? 1 : 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') i++;
+      else if (c === '"') quoted = false;
+      continue;
+    }
+    if (c === "\r" || c === "\n") {
+      if (recordStarted) break;
+      continue;
+    }
+    recordStarted = true;
+    if (c in counts) {
+      counts[c]++;
+      fieldStart = true;
+    } else {
+      quoted = fieldStart && c === '"';
+      fieldStart = false;
+    }
+  }
+  return Object.keys(counts).reduce((best, delimiter) => counts[delimiter] > counts[best] ? delimiter : best);
 }
 
 // Rows of fields, as RFC 4180 has them: a field in double quotes can hold the delimiter, line breaks,
 // and "" for a quote. Quotes elsewhere are kept as written. Blank lines are skipped.
 function parseDelimited(text, delimiter) {
-  const rows = [], special = new RegExp(`["${delimiter}\\n]`, "g");
-  let row = [], field = "", fieldStart = 0;
+  const rows = [], special = new RegExp(`["${delimiter}\\r\\n]`, "g");
+  let row = [], field = "", fieldStart = 0, hasQuote = false;
   const endRow = () => {
-    if (row.length > 1 || row[0]) rows.push(row);
+    if (row.length > 1 || row[0] || hasQuote) rows.push(row);
     row = [];
+    hasQuote = false;
   };
   for (let i = 0; ; ) {
     if (text[i] === '"' && i === fieldStart) {
+      hasQuote = true;
       // A quoted field runs to the quote not followed by another.
       for (let from = i + 1; ; ) {
         const quote = text.indexOf('"', from);
@@ -64,10 +106,11 @@ function parseDelimited(text, delimiter) {
     i = m.index + 1;
     if (m[0] === '"') field += '"';
     else {
+      if (m[0] === "\r" && text[i] === "\n") i++;
       row.push(field);
       field = "";
       fieldStart = i;
-      if (m[0] === "\n") endRow();
+      if (m[0] !== delimiter) endRow();
     }
   }
   row.push(field);
@@ -77,15 +120,15 @@ function parseDelimited(text, delimiter) {
 
 // The table on screen. columns: their names. rows: { n, cells }, where n labels the row. cell says how
 // to show a cell's value: html(value), text(value) for what that html shows, and key(value) to sort
-// by: a number, text, or undefined for an empty cell. A column whose every key is a number sorts as
-// numbers and lines up on the right. Rows are made as they're drawn (see drawPaged).
+// by: a decimal key, text, or undefined for an empty cell. Numeric columns line up on the right.
+// Rows are made as they're drawn (see drawPaged).
 let sheet = null;
 let sorting = null; // [column, 1 or -1] while sorted; kept when the file reloads
 
 function showTable(columns, rows, cell) {
   const keys = columns.map((_, c) => rows.map((row) => cell.key(row.cells[c])));
-  const numeric = keys.map((column) => column.some((key) => key !== undefined) && column.every((key) => key === undefined || typeof key === "number"));
-  const head = columns.map((name, c) => `<th data-column="${c}"${numeric[c] ? ' class="numeric"' : ""}>${escapeHTML(name)}</th>`);
+  const numeric = keys.map((column) => column.some((key) => key !== undefined) && column.every((key) => key === undefined || typeof key === "object"));
+  const head = columns.map((name, c) => `<th scope="col" tabindex="0" data-column="${c}"${numeric[c] ? ' class="numeric"' : ""}>${escapeHTML(name)}</th>`);
   content.innerHTML = `<table class="sheet"><thead><tr><th class="row-number"></th>${head.join("")}</tr></thead><tbody></tbody></table>`;
   sheet = { columns, rows, cell, keys, numeric };
   if (sorting?.[0] >= columns.length) sorting = null;
@@ -101,7 +144,7 @@ function sortRows() {
     order.sort((a, b) => {
       const x = keys[c][a], y = keys[c][b];
       if (x === undefined || y === undefined) return (x === undefined) - (y === undefined);
-      return direction * (numeric[c] ? x - y : collator.compare(String(x), String(y)));
+      return direction * (numeric[c] ? compareDecimals(x, y) : collator.compare(x.text ?? x, y.text ?? y));
     });
   }
   sheet.order = order;
@@ -122,14 +165,24 @@ function sortRows() {
   }
 }
 
-// Clicking a column's name sorts by it, ascending, then descending, then back to file order.
-content.addEventListener("click", (e) => {
-  const th = e.target.closest(".sheet th[data-column]");
-  if (!th || !getSelection().isCollapsed) return; // not when the click ends a text selection
+// Activating a column's name sorts by it, ascending, then descending, then back to file order.
+function sortColumn(th) {
   const c = Number(th.dataset.column);
   sorting = sorting?.[0] !== c ? [c, 1] : sorting[1] > 0 ? [c, -1] : null;
   sortRows();
   refreshFind();
+}
+
+content.addEventListener("click", (e) => {
+  const th = e.target.closest(".sheet th[data-column]");
+  if (th && getSelection().isCollapsed) sortColumn(th);
+});
+
+content.addEventListener("keydown", (e) => {
+  const th = e.target.closest(".sheet th[data-column]");
+  if (!th || e.repeat || ![" ", "Enter"].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  e.preventDefault();
+  sortColumn(th);
 });
 
 // Clamp a selection to an element or text node. Comparing the clamped endpoints also excludes a
@@ -200,7 +253,7 @@ addEventListener("copy", (event) => {
   if (range.collapsed || !table || dataSelectionPart(range, table).collapsed) return;
   const { columns, rows, cell, order } = sheet;
   const field = (value) => (cell.copy ?? cell.text)(value);
-  const quote = (value) => /[\t\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const quote = (value) => /[\t\r\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
   let selectedRows;
   if (isWholeContentSelected(range) || (paged?.from === 0 && paged.to === paged.length && dataSelectionCovers(range, table))) {
     selectedRows = [columns, ...order.map((i) => columns.map((_, c) => field(rows[i].cells[c])))];
@@ -224,7 +277,7 @@ addEventListener("copy", (event) => {
       const td = selected[0];
       if (!td || !dataSelectionCovers(range, td)) return;
       const value = valueAt(td);
-      event.clipboardData.setData("text/plain", /[\t\n]/.test(value) ? quote(value) : value);
+      event.clipboardData.setData("text/plain", /[\t\r\n]/.test(value) ? quote(value) : value);
       event.preventDefault();
       return;
     }

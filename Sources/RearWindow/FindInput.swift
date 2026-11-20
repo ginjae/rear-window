@@ -31,6 +31,7 @@ struct FindInput: NSViewRepresentable {
 
     func updateNSView(_ field: FindTextField, context: Context) {
         context.coordinator.parent = self
+        field.isEnabled = context.environment.isEnabled
         // Match-count updates must not reset the caret or interrupt text composition.
         if field.stringValue != text { field.stringValue = text }
         field.requestFocus(focusRequest)
@@ -153,7 +154,7 @@ final class FindTextField: NSTextField {
     }
 
     private func focusIfNeeded() {
-        guard requestedFocus != handledFocus, let window, window.makeFirstResponder(self) else { return }
+        guard isEnabled, requestedFocus != handledFocus, let window, window.makeFirstResponder(self) else { return }
         selectText(nil)
         handledFocus = requestedFocus
     }

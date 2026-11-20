@@ -10,7 +10,8 @@ formats.json = (text) => {
   try {
     root = parseJSON(text, 0, text.length);
   } catch (problem) {
-    return { summary: "Not valid JSON", views: { source: () => showSource(text, "json", problem) } };
+    const summary = Number.isInteger(problem.at) ? "Not valid JSON" : "JSON tree unavailable";
+    return { summary, views: { source: () => showSource(text, "json", Number.isInteger(problem.at) ? problem : undefined) } };
   }
   const list = root.children ?? [];
   const records = root.type === "array" && list.length && list.every((child) => child.type === "object");
@@ -20,7 +21,7 @@ formats.json = (text) => {
     summary: root.type === "object" ? count(list.length, "key") : root.type === "array" ? count(list.length, "item") : root.type,
     // A list of objects is most likely records, so it shows as a table first.
     views: {
-      ...(records && { table: () => showRecords(list.map((node, n) => ({ n, node }))) }),
+      ...(records && { table: () => showRecords(list.map((node, n) => ({ n: n + 1, node }))) }),
       tree: () => showTree(root.values, top),
       source: () => showSource(text, "json"),
     },
@@ -31,17 +32,18 @@ formats.json = (text) => {
 formats.jsonl = (text) => {
   jsonSource = text;
   const lines = [];
-  for (let start = 0, n = 1; start < text.length; n++) {
-    let end = text.indexOf("\n", start);
-    if (end < 0) end = text.length;
-    if (text.slice(start, end).trim()) {
+  const breaks = text.matchAll(/\r\n?|\n/g);
+  for (let start = text[0] === "\uFEFF" ? 1 : 0, n = 1; start < text.length; n++) {
+    const lineBreak = breaks.next().value;
+    const end = lineBreak?.index ?? text.length;
+    if (!/^[ \t]*$/.test(text.slice(start, end))) {
       try {
         lines.push({ n, node: parseJSON(text, start, end) });
       } catch ({ message }) {
         lines.push({ n, node: { type: "problem", start, end, message } });
       }
     }
-    start = end + 1;
+    start = lineBreak ? end + lineBreak[0].length : text.length;
   }
   const invalid = lines.filter((line) => line.node.type === "problem").length;
   const objects = lines.filter((line) => line.node.type === "object").length;
@@ -61,44 +63,44 @@ formats.jsonl = (text) => {
 // written: JSON.parse would round big integers and move keys that look like numbers to the front.
 // An object's children carry their key and where it starts. Throws { message, at } where the text
 // stops being JSON.
-function parseJSON(text, from, to) {
-  let i = from, values = 0;
+function parseJSON(source, from, to) {
+  const text = source.slice(from, to);
+  let i = from === 0 && text[0] === "\uFEFF" ? 1 : 0, values = 0;
   const fail = (message) => {
-    throw { message, at: i };
+    throw { message, at: from + i };
   };
-  const GAP = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/y;
-  const STRING = /"((?:[^"\\\n]|\\.)*)"/y;
+  const GAP = /(?:[ \t\r\n]+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/y;
+  const STRING = /(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*/y;
   const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?|true\b|false\b|null\b/y;
   const match = (pattern) => {
     pattern.lastIndex = i;
-    const m = pattern.exec(text);
-    return m && pattern.lastIndex <= to ? m[0] : null;
+    return pattern.exec(text)?.[0] ?? null;
   };
   const skip = () => {
     i += match(GAP)?.length ?? 0;
-    if (i >= to) fail("The text ends too soon");
+    if (i >= text.length) fail("The text ends too soon");
   };
   const string = () => {
-    const raw = match(STRING) ?? fail(text[i] === '"' ? "This string doesn't end on its line" : "Expected a string in double quotes");
-    const start = i;
-    i += raw.length;
-    let value = raw.slice(1, -1);
-    if (value.includes("\\")) {
-      try {
-        value = JSON.parse(raw);
-      } catch {} // an escape JSON doesn't have, like \x: show it as written
+    if (text[i] !== '"') fail("Expected a string in double quotes");
+    const start = i++;
+    i += match(STRING).length;
+    if (text[i] !== '"') {
+      if (text[i] === "\\") fail("Invalid escape in string");
+      if (i < text.length) fail("Unescaped control character in string");
+      fail("Unterminated string");
     }
-    return { type: "string", start, end: i, value };
+    const value = JSON.parse(text.slice(start, ++i));
+    return { type: "string", start: from + start, end: from + i, value };
   };
   const value = () => {
     skip();
     values++;
-    const start = i, c = text[i];
+    const start = from + i, c = text[i];
     if (c === '"') return string();
     if (c !== "{" && c !== "[") {
       const raw = match(NUMBER) ?? fail("Expected a value");
       i += raw.length;
-      return { type: c === "t" || c === "f" ? "boolean" : c === "n" ? "null" : "number", start, end: i, raw };
+      return { type: c === "t" || c === "f" ? "boolean" : c === "n" ? "null" : "number", start, end: from + i, raw };
     }
     const close = c === "{" ? "}" : "]", list = [];
     i++;
@@ -117,11 +119,11 @@ function parseJSON(text, from, to) {
       else if (text[i] !== close) fail(`Expected ',' or '${close}'`);
     }
     i++;
-    return { type: c === "{" ? "object" : "array", start, end: i, children: list };
+    return { type: c === "{" ? "object" : "array", start, end: from + i, children: list };
   };
   const root = value();
   i += match(GAP)?.length ?? 0;
-  if (i < to) fail("Expected the end of the text after the value");
+  if (i < text.length) fail("Expected the end of the text after the value");
   root.values = values;
   return root;
 }
@@ -166,7 +168,7 @@ function rows(node, depth, labelHTML = "") {
 const childRows = (node, depth) => `<div>${node.children.map((child, i) => rows(child, depth, label(node, child, i)[0])).join("")}</div>`;
 
 function value(node) {
-  if (node.type === "string") return `<span class="string">"${escapeHTML(node.value)}"</span>`;
+  if (node.type === "string") return `<span class="string">${escapeHTML(valueText(node))}</span>`;
   if (node.type === "object" || node.type === "array") return `<span class="punctuation">${node.type === "object" ? "{}" : "[]"}</span>`;
   return `<span class="${node.type}">${node.raw}</span>`;
 }
@@ -178,24 +180,30 @@ function rowsText(node, labelText = "") {
   return [labelText, ...node.children.map((child, i) => rowsText(child, label(node, child, i)[1]))].join("\n");
 }
 
-const valueText = (node) => (node.type === "string" ? `"${node.value}"` : node.type === "object" ? "{}" : node.type === "array" ? "[]" : node.raw);
+const valueText = (node) => (node.type === "string" ? JSON.stringify(node.value) : node.type === "object" ? "{}" : node.type === "array" ? "[]" : node.raw);
 
 // Folded lists whose rows aren't made yet: [node, depth], by their details' data-folded.
 let folded = [];
 
 function unfold(details) {
-  if (details.dataset.folded === undefined) return;
-  const [node, depth] = folded[details.dataset.folded];
+  const index = details.dataset.folded;
+  if (index === undefined) return;
+  const [node, depth] = folded[index];
+  delete folded[index];
   delete details.dataset.folded;
   details.insertAdjacentHTML("beforeend", childRows(node, depth + 1));
 }
 
-content.addEventListener("toggle", (e) => unfold(e.target), true); // toggle doesn't bubble, but it can be captured
+content.addEventListener("toggle", (e) => { if (e.target.open) unfold(e.target); }, true); // toggle can be captured
 
 // Before find searches the page: makes the rows of folded lists that hold the needle.
 function buildMatching(needle) {
-  for (const details of content.querySelectorAll("details[data-folded]"))
-    if (rowsText(folded[details.dataset.folded][0]).toLowerCase().includes(needle)) unfold(details);
+  const pending = [...content.querySelectorAll("details[data-folded]")];
+  for (const details of pending) {
+    if (!rowsText(folded[details.dataset.folded][0]).toLowerCase().includes(needle)) continue;
+    unfold(details);
+    for (const nested of details.querySelectorAll("details[data-folded]")) pending.push(nested);
+  }
 }
 
 // Objects as a table's rows, one column per key in the order keys first appear, with nested objects
@@ -204,6 +212,7 @@ function buildMatching(needle) {
 function showRecords(records) {
   const columns = [], column = new Map();
   for (const { node } of records) for (const { key } of node.children ?? []) if (!column.has(key)) column.set(key, columns.push(key) - 1);
+  if (!columns.length && records.some(({ node }) => node.type === "problem")) columns.push("Value");
   openAll = false;
   folded = [];
   beforeSearch = buildMatching;
@@ -224,8 +233,8 @@ const jsonCell = {
     if (node.type === "problem") return `<span class="problem" title="${escapeHTML(node.message)}">${escapeHTML(jsonSource.slice(node.start, node.end))}</span>`;
     return node.children?.length ? `<div class="tree">${rows(node, 1)}</div>` : value(node);
   },
-  key: (node) => (!node || node.type === "problem" || node.children?.length ? undefined : node.type === "number" ? Number(node.raw) : node.type === "string" ? node.value || undefined : valueText(node)),
-  text: (node) => (!node ? "" : node.type === "string" ? node.value : rowsText(node)),
+  key: (node) => (!node || node.type === "problem" || node.children?.length ? undefined : node.type === "number" ? decimalKey(node.raw) : node.type === "string" ? node.value || undefined : valueText(node)),
+  text: (node) => (!node ? "" : node.type === "string" ? node.value.replace(/\r\n?/g, "\n") : rowsText(node)),
   copy: (node) => (!node ? "" : node.type === "string" ? node.value : jsonSource.slice(node.start, node.end)),
 };
 

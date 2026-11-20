@@ -289,6 +289,8 @@ body[data-view="table"] article { width: max-content; min-width: 100%; }
 }
 /* Column names as in a Notion database: faint, and on the page's background. */
 .sheet thead th { position: sticky; top: 0; z-index: 1; color: var(--fg-faint); background: var(--bg); font-weight: 500; cursor: default; }
+.sheet th[data-column] { cursor: pointer; }
+.sheet th[data-column]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sheet th[aria-sort="ascending"]::after { content: " ↑"; }
 .sheet th[aria-sort="descending"]::after { content: " ↓"; }
 .sheet .numeric { text-align: right; font-variant-numeric: tabular-nums; }
@@ -320,7 +322,11 @@ mark.problem { color: inherit; background: var(--red-bg); box-shadow: 0 2px 0 va
 .tree .problem, .sheet .problem { color: var(--red); }
 
 /* The file as written */
-pre.source { margin: 0; padding: 0; overflow: visible; background: none; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+body[data-view="source"] .code-block { background: none; }
+pre.source { margin: 0; padding: 32px 0 0; overflow: visible; background: none; font-size: 13px; tab-size: 4; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.source + .code-copy { top: 0; right: 0; }
+pre.source + .code-copy:not([data-state]) { color: var(--fg); }
+.end-of-source::after { content: "\00a0"; }
 
 /* SVG uses an isolated image. Its own checkerboard makes transparency visible in either theme,
    and keeping artwork on a light canvas preserves the colors of diagrams made for a white page. */

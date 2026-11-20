@@ -17,6 +17,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Uses Liquid Glass on macOS 26 and later. The toolbar's zoom buttons and search field are glass, and the page scrolls under the toolbar. On macOS 14 and 15 the toolbar is standard.
 - Highlights code in fences that name a language and labels each block with the language, as Notion does. About 35 common languages are bundled. Fences with no language or an unknown one are labeled Plain Text.
 - Each code block has a **Copy** button that copies just its code, preserving whitespace. It stays visible when the code scrolls horizontally and briefly shows **Copied** after success.
+- Use **View ▸ as Source** (**⌘3**) or the toolbar to inspect the original text, including Markdown. **Copy** in Source copies the entire file text, including its original newlines. Each view remembers its reading position when you switch away.
 - Renders math with KaTeX, offline:
   - Inline: `$e^{i\pi} + 1 = 0$` or `\(x^2\)`
   - Display: `$$ … $$` or `\[ … \]` on their own lines, or a ` ```math ` fence
@@ -33,7 +34,7 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 - Shows CSV and TSV files as a table, like a Notion database:
   - Quoted fields can hold commas, line breaks, and `""` for a quote, as RFC 4180 has them. A CSV file's delimiter can be a comma, a semicolon, or a tab.
   - The column names and row numbers stay in view as you scroll. Numbers are right-aligned.
-  - Clicking a column's name sorts by it, ascending, then descending, then back to file order. Columns of numbers sort as numbers.
+  - Clicking a column's name, or focusing it with **Tab** and pressing **Return** or **Space**, cycles through ascending, descending, and file order. Numeric columns sort without rounding large integers.
   - The window's subtitle counts the rows and columns.
   - Copying cells gives their text separated by tabs and line breaks, which pastes into Numbers or Excel as cells. Embedded tabs and line breaks are quoted, and row numbers are omitted. **⌘A** includes every row in the current sort order, even rows not drawn yet; dragging copies only the selected range.
   - A big file draws a thousand rows at a time around where you are, more as you scroll or find text elsewhere, so even 100,000 rows open in a moment.
@@ -94,7 +95,7 @@ To make Rear Window the default app for Markdown, select a `.md` file in Finder,
 
 Each window's web view loads `index.html` from the app bundle once. `Viewer` reads the file and passes its text to `render()` with `callAsyncJavaScript`, so nothing needs escaping, and it calls `render()` again when the file changes. Re-rendering replaces only the page's content, so the scroll position survives. `render()` points the page's `<base>` at the file, so relative links and images resolve beside it. On macOS 26 and later the web view extends under the toolbar, and `obscuredContentInsets` tells it how much the toolbar covers, so the page starts below the toolbar and scrolls beneath it. The web view can read any local file, so documents can show images from anywhere on disk.
 
-`Viewer` watches the file with a `DispatchSource`. It waits 100 ms after a change for the editor to finish writing, then re-opens the path, because an atomic save replaces the file with a new one.
+`Viewer` watches the file and its parent directory with `DispatchSource`. After a burst of changes, it waits 100 ms for the editor to finish writing, then re-opens the path. The directory watcher catches atomic saves and files that reappear after a removal.
 
 render.js picks the script for the file's format, which offers one or more views and a summary for the window's subtitle. The toolbar shows a view picker when there's more than one.
 

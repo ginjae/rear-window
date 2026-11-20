@@ -3,6 +3,7 @@
 
 const tex = (texSource, displayMode) => katex.renderToString(texSource, { displayMode, throwOnError: false });
 const displayMath = (texSource) => `<div class="math">${tex(texSource, true)}</div>\n`;
+const MAX_HIGHLIGHTED_BLOCK = 100_000;
 
 // CommonMark won't close `**` between punctuation and a letter, as in `**'구절'**의` or `**용어(term)**을`;
 // this lets bold, italics and strikethrough work next to Korean, Chinese and Japanese text.
@@ -41,27 +42,41 @@ marked.use({
     // ```math fences render as math, as on GitHub. Other fences are highlighted when highlight.js
     // knows the language and labeled with its name, as Notion does; the rest are "Plain Text".
     code({ text, lang }) {
-      const requested = (lang ?? "").match(/^\S*/)[0];
+      const requested = (lang ?? "").match(/^\S*/)[0].toLowerCase();
       if (requested === "math") return displayMath(text);
       const language = hljs.getLanguage(requested) ? requested : "plaintext";
       const names = hljs.getLanguage(language).name.split(", "); // e.g. "HTML, XML"
       const label = language === "plaintext" ? "Plain Text" : names.find((n) => n.toLowerCase() === language.toLowerCase()) ?? names[0];
-      const html = hljs.highlight(text, { language }).value;
-      return `<pre data-language="${label}"><code class="hljs language-${language}">${html}</code></pre>\n`;
+      const html = language !== "plaintext" && text.length <= MAX_HIGHLIGHTED_BLOCK
+        ? hljs.highlight(text, { language }).value : escapeHTML(text);
+      return `<pre data-language="${escapeHTML(label)}"><code class="hljs language-${escapeHTML(language)}">${html}</code></pre>\n`;
     },
   },
 });
 
 // The Markdown on screen, with line endings normalized as marked does and front matter dropped.
 // Copying slices it (see the end of this file).
-let source = "", sourceText = null, sourceTokens = [];
+let source = "", sourceText = null, sourceTokens = [], bodyStart = 0, crlfOffsets = [];
 let tracedBlocks = new WeakMap();
-const BLOCK = "rear-window-block"; // marks each block's range in the page's HTML while it's built
 
-formats.markdown = (text) => ({ summary: "", views: { document: () => renderMarkdown(text) } });
+formats.markdown = (text) => ({
+  summary: "",
+  views: { document: () => renderMarkdown(text), source: () => showSource(text, "markdown") },
+});
 
 function renderMarkdown(markdown) {
-  source = markdown.replace(/^---\n[\s\S]*?\n---\n/, "");
+  crlfOffsets = [];
+  const normalized = markdown.replace(/\r\n?/g, (newline, offset) => {
+    if (newline.length === 2) crlfOffsets.push(offset - crlfOffsets.length);
+    return "\n";
+  });
+  bodyStart = normalized.startsWith("\uFEFF") ? 1 : 0;
+  const body = normalized.slice(bodyStart);
+  const frontMatter = body.startsWith("---") && /^---[ \t]*\n([\s\S]*?)^(?:---|\.\.\.)[ \t]*(?:\n|$)/m.exec(body);
+  // Front matter is a YAML mapping. A pair of Markdown horizontal rules can surround ordinary text.
+  if (frontMatter?.index === 0 && /^(?:[ \t]*(?:#[^\n]*)?\n)*(?:[\w\p{L}-]+[ \t]*:(?:\s|$)|["'][^\n]+["'][ \t]*:|\{)/u.test(frontMatter[1]))
+    bodyStart += frontMatter[0].length;
+  source = normalized.slice(bodyStart);
   // Each top-level element notes where its blocks sit in `source`, for copying. The blocks' raw text
   // adds up to `source` exactly. The page is parsed as one piece, so HTML that spans blocks (like
   // <details> around Markdown) nests as written, with a comment before each block marking its range.
@@ -69,29 +84,93 @@ function renderMarkdown(markdown) {
   sourceTokens = tokens;
   sourceText = null;
   tracedBlocks = new WeakMap();
+  let markerPrefix = `rear-window-block-${source.length} `;
+  while (source.includes(markerPrefix)) markerPrefix = "-" + markerPrefix;
   let html = "", at = 0;
   for (const token of tokens) {
-    html += `<!--${BLOCK} ${at} ${at + token.raw.length}-->` + marked.parser([token]);
+    html += `<!--${markerPrefix}${at} ${at + token.raw.length}-->` + marked.parser([token]);
     at += token.raw.length;
   }
-  content.innerHTML = html;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const fragment = template.content;
+  prepareMarkdownHTML(fragment);
+  const isMarker = (node) => node.nodeType === Node.COMMENT_NODE && node.data.startsWith(markerPrefix);
+  const markerRange = (node) => node.data.slice(markerPrefix.length).split(" ").map(Number);
   const markers = (root) => {
     const found = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
-    while (walker.nextNode()) if (walker.currentNode.data.startsWith(BLOCK)) found.push(walker.currentNode);
+    while (walker.nextNode()) if (isMarker(walker.currentNode)) found.push(walker.currentNode);
     return found;
   };
   let range = [0, 0];
-  for (const node of [...content.childNodes]) {
-    if (node.nodeType === Node.COMMENT_NODE && node.data.startsWith(BLOCK)) range = node.data.split(" ").slice(1).map(Number);
+  for (let node of [...fragment.childNodes]) {
+    if (isMarker(node)) {
+      range = markerRange(node);
+      continue;
+    }
+    // A raw HTML block can end with plain text beside its elements rather than inside a paragraph.
+    if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
+      const span = document.createElement("span");
+      node.before(span);
+      span.append(node);
+      node = span;
+    }
     if (node.nodeType !== Node.ELEMENT_NODE) continue;
     const start = range[0];
-    for (const inner of markers(node)) range = inner.data.split(" ").slice(1).map(Number); // blocks it holds
-    Object.assign(node.dataset, { start, end: range[1] });
+    for (const inner of markers(node)) range = markerRange(inner); // blocks it holds
+    node.setAttribute("data-start", start);
+    node.setAttribute("data-end", range[1]);
   }
-  for (const marker of markers(content)) marker.remove();
-  for (const h of content.querySelectorAll("h1, h2, h3, h4, h5, h6"))
-    h.id ||= h.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+  for (const marker of markers(fragment)) marker.remove();
+  addHeadingIDs(fragment);
+  content.replaceChildren(fragment);
   prepareCodeBlocks();
+}
+
+function prepareMarkdownHTML(fragment) {
+  // Work in an inert template so document-level tags never enter the viewer or start loading.
+  for (const node of fragment.querySelectorAll("base, link, meta, script, style, iframe, frame, frameset, object, embed, template")) node.remove();
+  for (const form of fragment.querySelectorAll("form")) {
+    while (form.firstChild) form.before(form.firstChild);
+    form.remove();
+  }
+  for (const control of fragment.querySelectorAll("button, input, select, textarea")) control.disabled = true;
+  for (const node of fragment.querySelectorAll("*")) {
+    for (const { name, value } of [...node.attributes]) {
+      if (/^on/i.test(name) || /^(?:action|autofocus|contenteditable|data-start|data-end|formaction|ping|srcdoc)$/.test(name)) {
+        node.removeAttribute(name);
+      } else if (node.matches("a, area") && (name === "href" || name === "xlink:href")) {
+        try {
+          const url = new URL(value, document.baseURI);
+          if (!["file:", "http:", "https:", "mailto:"].includes(url.protocol)) node.removeAttribute(name);
+        } catch { node.removeAttribute(name); }
+      }
+    }
+  }
+}
+
+function addHeadingIDs(fragment) {
+  const used = new Set([...fragment.querySelectorAll("[id]")].map((node) => node.id));
+  for (const heading of fragment.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    if (heading.id) continue;
+    const stem = heading.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "").replace(/\s/g, "-") || "section";
+    let id = stem;
+    for (let n = 1; used.has(id); n++) id = `${stem}-${n}`;
+    heading.id = id;
+    used.add(id);
+  }
+}
+
+// Convert a position in the normalized Markdown body to a position in the opened file.
+function originalOffset(offset) {
+  const position = bodyStart + offset;
+  let from = 0, to = crlfOffsets.length;
+  while (from < to) {
+    const mid = Math.floor((from + to) / 2);
+    if (crlfOffsets[mid] < position) from = mid + 1;
+    else to = mid;
+  }
+  return position + from;
 }
 
 // Copying puts the Markdown behind the selection on the clipboard, exactly as the file has it, and
@@ -103,30 +182,31 @@ addEventListener("copy", (event) => {
   if (shown.format !== "markdown" || shown.view !== "document") return;
   const range = getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
   if (!range || range.collapsed || !range.intersectsNode(content)) return;
-  const blocks = [...content.children].filter((block) => block.dataset.start !== undefined && range.intersectsNode(block));
-  if (!blocks.length) return;
+  const blocks = [...content.children].filter((block) => block.hasAttribute("data-start") && range.intersectsNode(block));
   if (isWholeContentSelected(range)) {
     event.clipboardData.setData("text/plain", rendered.text);
     event.clipboardData.setData("text/html", markdownSelectionHTML(range));
     event.preventDefault();
     return;
   }
+  if (!blocks.length) return;
   let start = edge(range, blocks[0], true);
-  const end = edge(range, blocks.at(-1), false);
+  let end = edge(range, blocks.at(-1), false);
   // A selection over several lines that starts at the beginning of one takes along its "- ", "## " or "> ".
   const lineStart = source.lastIndexOf("\n", start - 1) + 1;
   const lineBreak = source.indexOf("\n", start);
   if (lineBreak >= 0 && lineBreak < end && /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|>[ \t]?|#{1,6}[ \t]+)*$/.test(source.slice(lineStart, start)))
     start = lineStart;
   if (end <= start) return; // nothing written to copy, like a lone image: leave it to the browser
-  event.clipboardData.setData("text/plain", source.slice(start, end).replace(/\n+$/, ""));
+  while (end > start && source[end - 1] === "\n") end--;
+  event.clipboardData.setData("text/plain", rendered.text.slice(originalOffset(start), originalOffset(end)));
   event.clipboardData.setData("text/html", markdownSelectionHTML(range));
   event.preventDefault();
 });
 
 // Where one end of the selection falls in `source`, within `block`.
 function edge(range, block, isStart) {
-  const blockStart = Number(block.dataset.start), blockEnd = Number(block.dataset.end);
+  const blockStart = Number(block.getAttribute("data-start")), blockEnd = Number(block.getAttribute("data-end"));
   const [node, offset] = isStart ? [range.startContainer, range.startOffset] : [range.endContainer, range.endOffset];
   const other = isStart ? range.endContainer : range.startContainer;
   if (!block.contains(node)) {
@@ -196,7 +276,7 @@ function projectSource(tokens) {
       let at = start;
       for (const [i, line] of lines.entries()) {
         const lineMap = positions(line, raw, map, at);
-        found.push(...lineMap);
+        for (const position of lineMap) found.push(position);
         if (lineMap.length) at = map.indexOf(lineMap.at(-1), at) + 1;
         if (i < lines.length - 1) {
           const newline = raw.indexOf("\n", at);
@@ -218,7 +298,7 @@ function projectSource(tokens) {
   };
   const emit = (text, map, groups, entities = false, legacyEntities = false) => {
     for (let i = 0; i < text.length;) {
-      const candidate = entities && /^&(?:#x[\da-f]+|#\d+|[a-z][\da-z]*);?/i.exec(text.slice(i))?.[0];
+      const candidate = entities && text[i] === "&" && /^&(?:#x[\da-f]+|#\d+|[a-z][\da-z]*);?/i.exec(text.slice(i))?.[0];
       const entity = candidate && (legacyEntities || candidate.endsWith(";")) ? candidate : null;
       if (entity) {
         decoder.innerHTML = entity;
@@ -254,7 +334,7 @@ function projectSource(tokens) {
       const ownMap = positions(token.raw, raw, map, at);
       const last = ownMap.at(-1);
       if (last !== undefined) at = Math.max(at, map.indexOf(last, at) + 1);
-      const mathFence = token.type === "code" && (token.lang ?? "").match(/^\S*/)[0] === "math";
+      const mathFence = token.type === "code" && (token.lang ?? "").match(/^\S*/)[0].toLowerCase() === "math";
       const span = { type: mathFence ? "blockMath" : token.type, from: ownMap[0], to: last + 1 };
       const nested = ["strong", "em", "del", "link", "codespan", "inlineMath", "blockMath"].includes(span.type) ? [...groups, span] : groups;
       if (span.type === "inlineMath" || span.type === "blockMath") {
@@ -271,7 +351,8 @@ function projectSource(tokens) {
           const next = token.raw.indexOf("\n", lineAt), lineEnd = next < 0 ? token.raw.length : next;
           const original = token.raw.slice(lineAt, lineEnd);
           const from = Math.max(0, original.lastIndexOf(line));
-          codeMap.push(...ownMap.slice(lineAt + from, lineAt + from + line.length), ownMap[lineEnd]);
+          for (let k = lineAt + from; k < lineAt + from + line.length; k++) codeMap.push(ownMap[k]);
+          codeMap.push(ownMap[lineEnd]);
           lineAt = lineEnd + 1;
         }
         emit(token.text, codeMap, nested);
@@ -325,10 +406,11 @@ function projectSource(tokens) {
 function trace(block) {
   if (tracedBlocks.has(block)) return tracedBlocks.get(block);
   sourceText ??= projectSource(sourceTokens); // ordinary rendering and Select All need no character map
-  const start = Number(block.dataset.start), end = Number(block.dataset.end);
-  const projected = sourceText.filter((item) => item.from >= start && item.to <= end), spots = [];
+  const start = block.getAttribute("data-start"), end = block.getAttribute("data-end");
+  const from = Number(start), to = Number(end);
+  const projected = sourceText.filter((item) => item.from >= from && item.to <= to);
   let at = 0;
-  const walk = (el) => {
+  const walk = (el, spots) => {
     for (const node of el.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) {
         if (!node.data.trim() && !node.parentElement.closest("pre, code") && /\n/.test(node.data)) continue;
@@ -343,10 +425,16 @@ function trace(block) {
         let match = at;
         while (match < projected.length && projected[match].math === undefined) match++;
         if (match < projected.length) { spots.push({ ...projected[match], node, index: 0 }); at = match + 1; }
-      } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches("script, style")) walk(node);
+      } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches("script, style")) walk(node, spots);
     }
   };
-  walk(block);
-  tracedBlocks.set(block, spots);
-  return spots;
+  // A single HTML token may render several siblings. Walk them in order so text from the first
+  // cannot be mistaken for the same text in the next, including differently spelled entities.
+  for (const sibling of content.children) {
+    if (sibling.getAttribute("data-start") !== start || sibling.getAttribute("data-end") !== end) continue;
+    const spots = [];
+    walk(sibling, spots);
+    tracedBlocks.set(sibling, spots);
+  }
+  return tracedBlocks.get(block);
 }
