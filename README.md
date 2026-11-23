@@ -63,7 +63,7 @@ Runs on macOS 14 or later. Building needs the macOS 26 SDK, which comes with Xco
 
 ```bash
 ./scripts/bundle.sh            # builds build/Rear Window.app
-./scripts/bundle.sh --install  # also copies it to /Applications
+./scripts/bundle.sh --install  # also replaces the installed app
 ```
 
 Run the selection and clipboard regression checks with `./scripts/test-selection.sh`. They use a native WebKit window, exercise mouse drags and the Select All/Copy responder actions, and restore the clipboard after checking it. Pixel checks verify that selected text is painted while page margins and code padding stay clear. Visual snapshots for light/dark appearance, narrow windows, and zoom are written to `build/selection-tests/`.

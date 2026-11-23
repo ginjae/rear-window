@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 릴리스 빌드 후 build/Rear Window.app 번들을 만든다. --install 을 주면 /Applications 에 복사한다.
+# 릴리스 빌드 후 build/Rear Window.app 번들을 만든다. --install 을 주면 설치된 앱을 이것으로 바꾼다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,8 +35,40 @@ if [[ ! "$LINKED_SDK" =~ ^[0-9]+ ]] || ((${LINKED_SDK%%.*} < 26)); then
 fi
 echo "Built $APP (macOS $LINKED_SDK SDK)"
 
+# 설치된 앱을 바꾸고, Launch Services 에는 그 사본만 등록해 둔다. 같은 번들 ID 의 다른 사본(build/ 의 것,
+# 백업, 테스트용 사본, 지웠지만 등록이 남은 사본)이 있으면 macOS 가 그 사본으로 파일을 열거나 그 사본의
+# 문서 타입 선언을 쓸 수 있다. 설치 위치는 INSTALL_DIR, 없으면 이미 설치된 곳(~/Applications 에만 있으면
+# 그곳), 처음이면 /Applications 이다.
+install_app() {
+  local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  local name dir dest id executable
+  name="$(basename "$APP")"
+  dir="${INSTALL_DIR:-/Applications}"
+  if [[ -z "${INSTALL_DIR:-}" && ! -e "$dir/$name" && -e "$HOME/Applications/$name" ]]; then
+    dir="$HOME/Applications"
+  fi
+  dest="$dir/$name"
+  id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+  executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+  mkdir -p "$dir"
+  rm -rf "$dest"
+  cp -R "$APP" "$dest"
+  "$lsregister" -dump Bundle | awk -v id="$id" -v keep="$dest" '
+    function flush() { if (same && path != "" && path != keep) print path; same = 0; path = "" }
+    /^-+$/ { flush() }
+    /^identifier:/ { same = ($2 == id) }
+    /^path:/ { sub(/^path:[ \t]+/, ""); sub(/ \(0x[0-9a-f]+\)$/, ""); path = $0 }
+    END { flush() }' | sort -u | while IFS= read -r copy; do
+    "$lsregister" -u "$copy"
+    echo "Unregistered $copy"
+  done
+  "$lsregister" -f "$dest"
+  echo "Installed $dest"
+  if pgrep -qx "$executable"; then
+    echo "note: ${name%.app} is still running the previous build. Quit and reopen it to use this one."
+  fi
+}
+
 if [[ "${1:-}" == "--install" ]]; then
-  rm -rf "/Applications/Rear Window.app"
-  cp -R "$APP" /Applications/
-  echo "Installed /Applications/Rear Window.app"
+  install_app
 fi
