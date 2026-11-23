@@ -374,6 +374,9 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
         guard revision == readRevision else { return }
         switch result {
         case .success(let text):
+            // Metadata changes and saves without edits notify too. Don't send the page a large file
+            // only for render() to find it unchanged. A failed render can still be retried.
+            if text == self.text, readError == nil, errorMessage == nil { return }
             self.text = text
             readError = nil
         case .failure(let error):
