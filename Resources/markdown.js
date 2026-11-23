@@ -182,16 +182,16 @@ addEventListener("copy", (event) => {
   if (shown.format !== "markdown" || shown.view !== "document") return;
   const range = getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
   if (!range || range.collapsed || !range.intersectsNode(content)) return;
-  const blocks = [...content.children].filter((block) => block.hasAttribute("data-start") && range.intersectsNode(block));
   if (isWholeContentSelected(range)) {
     event.clipboardData.setData("text/plain", rendered.text);
     event.clipboardData.setData("text/html", markdownSelectionHTML(range));
     event.preventDefault();
     return;
   }
-  if (!blocks.length) return;
+  const blocks = endBlocks(range);
+  if (!blocks) return;
   let start = edge(range, blocks[0], true);
-  let end = edge(range, blocks.at(-1), false);
+  let end = edge(range, blocks[1], false);
   // A selection over several lines that starts at the beginning of one takes along its "- ", "## " or "> ".
   const lineStart = source.lastIndexOf("\n", start - 1) + 1;
   const lineBreak = source.indexOf("\n", start);
@@ -203,6 +203,24 @@ addEventListener("copy", (event) => {
   event.clipboardData.setData("text/html", markdownSelectionHTML(range));
   event.preventDefault();
 });
+
+// The first and last top-level blocks a selection in #content touches, or null when it touches
+// none. Found from its ends: testing every block against it takes a while in a long document.
+function endBlocks(range) {
+  const topLevel = (container, offset, isStart) => {
+    if (container === content) return content.childNodes[isStart ? offset : offset - 1];
+    if (!content.contains(container)) return isStart ? content.firstChild : content.lastChild;
+    while (container.parentNode !== content) container = container.parentNode;
+    return container;
+  };
+  const block = (node, forward) => {
+    for (; node; node = forward ? node.nextSibling : node.previousSibling)
+      if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute("data-start")) return node;
+  };
+  const first = block(topLevel(range.startContainer, range.startOffset, true), true);
+  const last = block(topLevel(range.endContainer, range.endOffset, false), false);
+  return first && last && range.intersectsNode(first) ? [first, last] : null;
+}
 
 // Where one end of the selection falls in `source`, within `block`.
 function edge(range, block, isStart) {
@@ -260,11 +278,38 @@ function edge(range, block, isStart) {
   }
 }
 
+const ENTITY = /&(?:#x[\da-f]+|#\d+|[a-z][\da-z]*);?/iy;
+const entityDecoder = document.createElement("span");
+const decodedEntities = new Map();
+
+// What an entity as written decodes to: { length, value }, the characters of it the HTML parser
+// takes and the text they make, or null when it isn't one. Each spelling is decoded once.
+function decodeEntity(entity) {
+  if (decodedEntities.has(entity)) return decodedEntities.get(entity);
+  const decode = (html) => ((entityDecoder.innerHTML = html), entityDecoder.textContent);
+  const decoded = decode(entity);
+  let found = null;
+  if (decoded !== entity) {
+    // Legacy entities need not end in a semicolon: &copycat is © followed by literal cat.
+    // Find the actual decoded prefix rather than assigning those trailing letters to ©.
+    found = { length: entity.length, value: decoded };
+    for (let n = 2; n <= entity.length; n++) {
+      const prefix = decode(entity.slice(0, n));
+      if (prefix !== entity.slice(0, n) && decoded.startsWith(prefix)) {
+        found = { length: n + (entity[n] === ";" ? 1 : 0), value: prefix };
+        break;
+      }
+    }
+  }
+  decodedEntities.set(entity, found);
+  return found;
+}
+
 // Build the visible text from parsed tokens, carrying each character's original source span.
 // Advancing through raw tokens consumes link targets, HTML attributes and syntax before matching
 // DOM text, so repeated letters in hidden syntax cannot steal the next visible character's place.
 function projectSource(tokens) {
-  const result = [], decoder = document.createElement("span");
+  const result = [];
   const positions = (text, raw, map, start = 0) => {
     const exact = raw.indexOf(text, start);
     if (exact >= 0) return map.slice(exact, exact + text.length);
@@ -298,27 +343,14 @@ function projectSource(tokens) {
   };
   const emit = (text, map, groups, entities = false, legacyEntities = false) => {
     for (let i = 0; i < text.length;) {
-      const candidate = entities && text[i] === "&" && /^&(?:#x[\da-f]+|#\d+|[a-z][\da-z]*);?/i.exec(text.slice(i))?.[0];
-      const entity = candidate && (legacyEntities || candidate.endsWith(";")) ? candidate : null;
+      ENTITY.lastIndex = i;
+      const candidate = entities && text[i] === "&" && ENTITY.exec(text)?.[0];
+      const entity = candidate && (legacyEntities || candidate.endsWith(";")) && decodeEntity(candidate);
       if (entity) {
-        decoder.innerHTML = entity;
-        const decoded = decoder.textContent;
-        if (decoded !== entity) {
-          // Legacy entities need not end in a semicolon: &copycat is © followed by literal cat.
-          // Find the actual decoded prefix rather than assigning those trailing letters to ©.
-          let length = entity.length, value = decoded;
-          for (let n = 2; n <= entity.length; n++) {
-            decoder.innerHTML = entity.slice(0, n);
-            if (decoder.textContent !== entity.slice(0, n) && decoded.startsWith(decoder.textContent)) {
-              length = n + (entity[n] === ";" ? 1 : 0);
-              value = decoder.textContent;
-              break;
-            }
-          }
-          for (let j = 0; j < value.length; j++) result.push({ char: value[j], from: map[i], to: map[i + length - 1] + 1, groups });
-          i += length;
-          continue;
-        }
+        const { length, value } = entity;
+        for (let j = 0; j < value.length; j++) result.push({ char: value[j], from: map[i], to: map[i + length - 1] + 1, groups });
+        i += length;
+        continue;
       }
       if (map[i] !== undefined) {
         // marked removes the slash in escaped table pipes before tokenizing the cell.

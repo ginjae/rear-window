@@ -19,7 +19,7 @@ const geometry = () => [...content.querySelectorAll('p, .katex')].map(el => {
   const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
 });
 reset('Before $\\displaystyle\\frac{1}{2} + \\sum_{i=1}^{n} x_i$ after.\n\nAnother paragraph.');
-const p = content.querySelector('p'), math = p.querySelector('.katex');
+let p = content.querySelector('p'), math = p.querySelector('.katex');
 select(p.firstChild, 0, math, 0);
 check('math start boundary alone is not painted', !math.classList.contains('selected'));
 select(math, math.childNodes.length, p.lastChild, p.lastChild.length);
@@ -28,6 +28,18 @@ const walker = document.createTreeWalker(math.querySelector('.katex-html'), Node
 walker.nextNode(); const firstGlyph = walker.currentNode;
 select(p.firstChild, 0, firstGlyph, 0);
 check('nested empty start boundary is not painted', !math.classList.contains('selected'));
+let lastGlyph = firstGlyph; while (walker.nextNode()) lastGlyph = walker.currentNode;
+select(p.firstChild, 0, lastGlyph, 0);
+check('end inside the last glyph paints the glyphs before it', math.classList.contains('selected'));
+reset('Before $y$ after.');
+const single = content.querySelector('.katex'), glyph = document.createTreeWalker(single.querySelector('.katex-html'), NodeFilter.SHOW_TEXT);
+glyph.nextNode();
+select(content.querySelector('p').firstChild, 0, glyph.currentNode, 0);
+check('end before a formula\'s only glyph is not painted', !single.classList.contains('selected'));
+select(glyph.currentNode, glyph.currentNode.length, content.querySelector('p').lastChild, 3);
+check('start after a formula\'s only glyph is not painted', !single.classList.contains('selected'));
+reset('Before $\\displaystyle\\frac{1}{2} + \\sum_{i=1}^{n} x_i$ after.\n\nAnother paragraph.');
+p = content.querySelector('p'); math = p.querySelector('.katex');
 const before = JSON.stringify(geometry());
 select(p.firstChild, 0, p.lastChild, p.lastChild.length);
 check('selected formula is painted', math.classList.contains('selected'));

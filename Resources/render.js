@@ -73,7 +73,7 @@ function render(text, base, format, view) {
   const { summary, views } = sameFile && rendered.text === text ? rendered : formats[format](text);
   if (!Object.hasOwn(views, view)) view = Object.keys(views)[0];
   if (sameFile && rendered.text === text && shown.view === view)
-    return { summary, views: Object.keys(views), view, found: [current + 1, before + matches.length + after] };
+    return { summary, views: Object.keys(views), view, found: findPosition() };
 
   if (sameFile) readingPositions.set(shown.view, readingPosition());
   else readingPositions.clear();
@@ -92,7 +92,7 @@ function render(text, base, format, view) {
     drawAround(index);
     restoreY = scrollY + paged.parent.children[index - paged.from].getBoundingClientRect().top - top;
   }
-  prepareSelection();
+  prepareContent();
   const generation = rendered = { text, base, summary, views };
   refreshFind();
   scrollTo(x, restoreY);
@@ -104,7 +104,7 @@ function render(text, base, format, view) {
       if (rendered === generation && scrollX === initialX && scrollY === initialY) scrollTo(x, restoreY);
     });
   }
-  return { summary, views: Object.keys(views), view, found: [current + 1, before + matches.length + after] };
+  return { summary, views: Object.keys(views), view, found: findPosition() };
 }
 
 const escapeHTML = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -202,8 +202,10 @@ function occurrences(i, needle) {
 
 // Find in page: highlights every match and steps through them.
 // Returns [position, count], where position is 1-based and 0 when nothing matches.
-// Matches in a paged list's items not drawn count too: `before` and `after` those drawn.
+// Matches in a paged list's items not drawn count too: `before` and `after` those drawn. The ones
+// drawn are StaticRanges, as selection.js explains.
 let findQuery = "", matches = [], current = -1, before = 0, after = 0;
+const findPosition = () => [current + 1, before + matches.length + after];
 
 // A view that holds content back, like a folded list too long to build up front (json.js), sets
 // this to build what holds the lowercased needle before the page is searched.
@@ -226,7 +228,7 @@ function find(query, backwards, advance = true) {
     searchAll();
   }
   const n = before + matches.length + after;
-  if (current >= 0 && !advance) return [current + 1, n];
+  if (current >= 0 && !advance) return findPosition();
   if (n) current = current < 0 ? (backwards ? n - 1 : 0) : (current + (backwards ? n - 1 : 1)) % n;
   if (n && (current < before || current >= before + matches.length)) {
     const item = itemWith(current);
@@ -241,10 +243,13 @@ function find(query, backwards, advance = true) {
     if (el.matches("details:not([open])")) el.open = true;
   paint();
   if (match) revealMatch(match);
-  return [current + 1, before + matches.length + after];
+  return findPosition();
 }
 
-function revealMatch(match) {
+function revealMatch({ startContainer, startOffset, endContainer, endOffset }) {
+  const match = new Range(); // a StaticRange has no layout to measure
+  match.setStart(startContainer, startOffset);
+  match.setEnd(endContainer, endOffset);
   // Code blocks and Markdown tables scroll independently of the page.
   for (let el = match.startContainer.parentElement; el && el !== document.body; el = el.parentElement) {
     if (el.scrollWidth <= el.clientWidth || !["auto", "scroll"].includes(getComputedStyle(el).overflowX)) continue;
@@ -339,13 +344,22 @@ function search(query) {
   for (let i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length)) {
     const start = at(offsets?.[i * 2] ?? i);
     const end = at(offsets?.[(i + needle.length) * 2 - 1] ?? i + needle.length, true);
-    if (!start || !end) continue;
-    const range = new Range();
-    range.setStart(...start);
-    range.setEnd(...end);
-    found.push(range);
+    if (start && end) found.push(new StaticRange({ startContainer: start[0], startOffset: start[1], endContainer: end[0], endOffset: end[1] }));
   }
   return found;
+}
+
+// A Highlight of many ranges. WebKit's add() looks through the ranges already added, so adding
+// 40,000 one at a time takes half a second; the constructor takes them all at once. Only far more
+// than that can be too many to pass as arguments.
+function highlightOf(ranges) {
+  try {
+    return new Highlight(...ranges);
+  } catch {
+    const highlight = new Highlight();
+    for (const range of ranges) highlight.add(range);
+    return highlight;
+  }
 }
 
 function paint() {
@@ -353,9 +367,7 @@ function paint() {
   // Drop only our find highlights: selection has its own highlight in the same registry.
   CSS.highlights.delete("find");
   CSS.highlights.delete("find-current");
-  const all = new Highlight(); // not new Highlight(...matches): a big file can have too many to pass as arguments
-  for (const match of matches) all.add(match);
-  CSS.highlights.set("find", all);
+  CSS.highlights.set("find", highlightOf(matches));
   const shownCurrent = matches[current - before]; // none while it's in a part not drawn
   CSS.highlights.set("find-current", shownCurrent ? new Highlight(shownCurrent) : new Highlight());
 }

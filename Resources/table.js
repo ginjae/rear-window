@@ -224,21 +224,31 @@ function dataElementVisible(element) {
 // both forms, ignoring the unrendered children of folded JSON objects. This also lets a paged view
 // copy all its data without drawing thousands of extra rows just to put them on the clipboard.
 function dataSelectionCovers(range, root) {
-  const whole = document.createRange();
-  whole.selectNodeContents(root);
-  if (range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0) return true;
+  if (coversContents(range, root)) return true;
   const nodes = dataTextNodes(root);
   return nodes.length > 0 && range.comparePoint(nodes[0], 0) === 0 && range.comparePoint(nodes.at(-1), nodes.at(-1).length) === 0;
+}
+
+// Whether copying takes in everything: Select All, or a selection over every row of a list drawn whole.
+const dataSelectsAll = (range, root) =>
+  isWholeContentSelected(range) || (paged?.from === 0 && paged.to === paged.length && dataSelectionCovers(range, root));
+
+// Whether a selection takes in some of a cell or tree row that it intersects: some of its text, or
+// all of one with none, like an empty field or a folded object.
+function dataSelectionIncludes(range, element) {
+  const nodes = dataTextNodes(element);
+  if (nodes.length) return nodes.some((node) => coveredOffsets(range, node));
+  return dataSelectionCovers(range, element) && !dataSelectionPart(range, element).collapsed;
 }
 
 function dataSelectedText(range, root) {
   let text = "", previousRow = null;
   for (const node of dataTextNodes(root)) {
-    const selected = dataSelectionPart(range, node).toString();
-    if (!selected) continue;
+    const part = coveredOffsets(range, node);
+    if (!part) continue;
     const row = node.parentElement.closest(".tree [data-start]");
     if (text && row !== previousRow) text += "\n";
-    text += selected;
+    text += node.data.slice(...part);
     previousRow = row;
   }
   return text;
@@ -255,18 +265,12 @@ addEventListener("copy", (event) => {
   const field = (value) => (cell.copy ?? cell.text)(value);
   const quote = (value) => /[\t\r\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
   let selectedRows;
-  if (isWholeContentSelected(range) || (paged?.from === 0 && paged.to === paged.length && dataSelectionCovers(range, table))) {
+  if (dataSelectsAll(range, table)) {
     selectedRows = [columns, ...order.map((i) => columns.map((_, c) => field(rows[i].cells[c])))];
   } else {
+    // Empty fields and folded objects have no selectable text, but still occupy a cell in TSV.
     const selected = [...table.querySelectorAll("th[data-column], td:not(.row-number)")]
-      .filter((td) => {
-        if (dataSelectedText(range, td).length) return true;
-        if (!dataTextNodes(td).length && dataSelectionCovers(range, td) && !dataSelectionPart(range, td).collapsed) return true;
-        // Empty fields and folded objects have no selectable text, but still occupy a cell in TSV.
-        const whole = document.createRange();
-        whole.selectNode(td);
-        return range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0;
-      });
+      .filter((td) => range.intersectsNode(td) && (dataSelectionIncludes(range, td) || coversNode(range, td)));
     const valueAt = (td) => {
       const c = td.cellIndex - 1;
       return td.tagName === "TH" ? columns[c] : field(rows[order[Number(td.parentElement.dataset.row)]].cells[c]);

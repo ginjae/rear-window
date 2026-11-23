@@ -13,13 +13,17 @@ const select = (node, from, to) => {
   getSelection().setBaseAndExtent(node, from, node, to);
   document.dispatchEvent(new Event('selectionchange'));
 };
-const paintedText = () => [...CSS.highlights.get('viewer-selection')].map(r => r.toString()).join('');
+// Highlights hold StaticRanges, which have no text of their own.
+const rangeText = (r) => { const live = new Range(); live.setStart(r.startContainer, r.startOffset); live.setEnd(r.endContainer, r.endOffset); return live.toString(); };
+const paintedText = () => [...CSS.highlights.get('viewer-selection')].map(rangeText).join('');
 
 reset('alpha **beta** gamma\n\n- Parent item\n  - Nested item');
 const paragraph = content.querySelector('p'), first = paragraph.firstChild;
 const original = content.innerHTML;
 select(first, 1, 4);
 check('partial selection paints only its characters', paintedText() === 'lph');
+// Live Ranges would make WebKit update each one on every DOM change, slowing a long document.
+check('selection paint holds static ranges', [...CSS.highlights.get('viewer-selection')].every(r => r instanceof StaticRange));
 check('selection paint does not change rendered content', content.innerHTML === original);
 check('selection paint retains native endpoints', getSelection().anchorNode === first && getSelection().anchorOffset === 1 && getSelection().focusOffset === 4);
 select(first, 4, 1);
@@ -57,6 +61,14 @@ selectAllContent(); await tick();
 check('generated folded labels visibly select', content.querySelector('.size').classList.contains('selection-atom'));
 getSelection().removeAllRanges(); await tick();
 check('clearing selection clears generated-label paint', !content.querySelector('.selection-atom'));
+
+reset('Before ![dot](data:image/gif;base64,R0lGODlhAQABAAAAACw=) after');
+const image = content.querySelector('img'), imageText = content.querySelector('p').firstChild;
+getSelection().setBaseAndExtent(imageText, 0, image, 0); await tick();
+check('selection ending inside an image does not select it', !image.classList.contains('selection-atom'));
+getSelection().setBaseAndExtent(imageText, 0, content.querySelector('p').lastChild, 3); await tick();
+check('selection across an image selects it', image.classList.contains('selection-atom'));
+getSelection().removeAllRanges(); await tick();
 
 reset('inside');
 const outside = document.createElement('div'); outside.textContent = 'outside'; document.body.append(outside);

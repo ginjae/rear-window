@@ -245,11 +245,10 @@ addEventListener("copy", (event) => {
   const range = getSelection().getRangeAt(0), tree = content.querySelector(".tree");
   if (range.collapsed || !tree || dataSelectionPart(range, tree).collapsed) return;
   let text;
-  if (isWholeContentSelected(range) || (paged?.from === 0 && paged.to === paged.length && dataSelectionCovers(range, tree))) text = jsonSource;
+  if (dataSelectsAll(range, tree)) text = jsonSource;
   else {
     const selected = [...tree.querySelectorAll("[data-start]")]
-      .filter((row) => dataElementVisible(row) && (dataSelectedText(range, row).length ||
-        (!dataTextNodes(row).length && dataSelectionCovers(range, row) && !dataSelectionPart(range, row).collapsed)));
+      .filter((row) => range.intersectsNode(row) && dataElementVisible(row) && dataSelectionIncludes(range, row));
     const from = selected[0], to = selected.at(-1);
     if (!from) return;
     if (from === to) {

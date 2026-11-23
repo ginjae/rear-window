@@ -31,10 +31,13 @@ check('selected Source excludes the diagnostic', copy(), invalid);
 check('diagnostic is not included in Find', find('Line 2')[1], 0);
 
 draw('İSTANBUL **beta** gamma and İ', 'markdown', 'document');
-check('expanded lowercase match maps to the original characters', (find('i'), matches[0]?.toString()), 'İ');
+// Find matches are StaticRanges, which have no text of their own.
+const matchText = (r) => { if (!r) return; const live = new Range(); live.setStart(r.startContainer, r.startOffset); live.setEnd(r.endContainer, r.endOffset); return live.toString(); };
+check('expanded lowercase match maps to the original characters', (find('i'), matchText(matches[0])), 'İ');
 check('search end at formatting boundary stays in the matching text node', (find('BETA'), matches[0]?.endContainer.data), 'beta');
-check('matches can span inline formatting', (find('beta gamma'), matches[0]?.toString()), 'beta gamma');
-check('end-of-document case expansion yields a valid range', (find('İ', true), matches.at(-1)?.toString()), 'İ');
+check('matches can span inline formatting', (find('beta gamma'), matchText(matches[0])), 'beta gamma');
+check('matches are static ranges', matches.every((r) => r instanceof StaticRange), true);
+check('end-of-document case expansion yields a valid range', (find('İ', true), matchText(matches.at(-1))), 'İ');
 check('search refresh without navigation keeps its position', find('İ', false, false).join(','), '2,2');
 check('next wraps from the last match', find('İ').join(','), '1,2');
 check('clearing Find removes its count and highlights', resetFind().join(',') === '0,0' && (CSS.highlights?.get('find')?.size ?? 0) === 0);
