@@ -77,8 +77,9 @@ body {
 }
 ::selection { background: var(--selection-paint); color: var(--fg); }
 html.selection-inactive { --selection-paint: var(--selection-inactive); }
-/* Paint selected glyphs rather than WebKit's large rectangles between blocks. Style each text
-   node's parent too, so inline formatting keeps the same selection colors. */
+/* The custom highlight paints the text. WebKit can also fill the body's bottom padding
+   when the native selection extends past the article. */
+html.custom-selection body::selection,
 html.custom-selection #content::selection,
 html.custom-selection #content *::selection { background: transparent; }
 *::highlight(viewer-selection) { background: var(--selection-paint); color: var(--fg); }

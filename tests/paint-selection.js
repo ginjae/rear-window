@@ -105,7 +105,31 @@ const pre=content.querySelector('pre').getBoundingClientRect();
 // Sample away from the Copy button, whose hover paint depends on the system pointer position.
 if(pre.top+10<innerHeight)sample('code padding stays clear',pre.right-110,pre.top+10,rgb(getComputedStyle(content.querySelector('pre')).backgroundColor));
 return {viewport:[innerWidth,innerHeight],checks};`;
+const tailSelection = `
+find('');
+render('선택할 문서입니다.\\n\\n1. 첫 번째 항목\\n2. 마지막 항목의 텍스트입니다.\\n', 'file:///tmp/paint-tail.md', 'markdown', 'document');
+scrollTo(0,0);
+const lastItem = content.querySelector('li:last-child');
+const range = new Range();
+range.selectNodeContents(lastItem);
+const line = range.getClientRects()[0];
+const tail = content.getBoundingClientRect().bottom;
+// An endpoint outside the article makes WebKit paint the body's selection gap.
+getSelection().setBaseAndExtent(lastItem.firstChild, 0, document.body, document.body.childNodes.length);
+await new Promise(r => setTimeout(r,40));
+const rgb = value => value.match(/[\\d.]+/g).map(Number);
+const rootStyle = getComputedStyle(document.documentElement);
+const background = rgb(rootStyle.backgroundColor);
+const palettes = ['--selection', '--selection-inactive'].map(name => {
+  const [r, g, b, alpha] = rgb(rootStyle.getPropertyValue(name));
+  return [r, g, b].map((channel, i) => channel * alpha + background[i] * (1 - alpha));
+});
+return {viewport: [innerWidth,innerHeight], checks: [
+  {name: 'last item is painted', point: [line.left + 20, line.top + 1], color: palettes[0], alternatives: [palettes[1]]},
+  {name: 'padding below the document stays clear', point: [line.left + 20, tail + 30], color: background},
+]};`;
 const snapshots = [
+  {name:'paint-tail',script:tailSelection,width:860,height:900},
   {name:'paint-wide',script,width:1200},
   {name:'paint-dark',script,width:1200,dark:true},
   {name:'paint-narrow',script,width:480},
