@@ -2,6 +2,8 @@
 
 # Rear Window
 
+<img src="docs/screenshot.png" width="860" alt="Rear Window previewing a Markdown field report with a table, a formula, and highlighted Python code">
+
 ## Overview
 
 Rear Window is a read-only macOS viewer for Markdown, CSV, TSV, JSON, JSON Lines, and SVG. It follows the file on disk and keeps your place when the file changes.
