@@ -24,6 +24,7 @@ cp "$(swift build -c release "$@" "${SDK_FLAGS[@]}" --show-bin-path)/RearWindow"
 cp Info.plist "$APP/Contents/"
 # 아이콘 원본 PNG 는 앱에 넣지 않는다 (아래에서 AppIcon.icns 로 만든다).
 rsync -a --exclude "AppIcon*.png" Resources/ "$APP/Contents/Resources/"
+cp LICENSE "$APP/Contents/Resources/"
 
 # 앱 아이콘: Resources/AppIcon.png (1024px, Apple 아이콘 그리드) 로 크기별 이미지를 만들어 AppIcon.icns 로 묶는다.
 ICONSET="$(mktemp -d)/AppIcon.iconset"
