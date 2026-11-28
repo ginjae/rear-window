@@ -3,17 +3,24 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# --install also installs the app; forward the remaining arguments to swift build.
+INSTALL=0
+for arg in "$@"; do
+  shift
+  if [[ "$arg" == --install ]]; then INSTALL=1; else set -- "$@" "$arg"; fi
+done
+
 # macOS 26 부터는 바이너리에 찍힌 SDK 버전이 26 이상인 앱만 Liquid Glass 모양으로 그린다.
 # SwiftPM 은 링크할 때 SDK 를 --sysroot 로만 넘겨서 clang 이 SDK 버전을 못 읽고 최소 지원 버전(14.0)을
 # 대신 찍는다. 링커에도 SDK 를 -isysroot 로 알려 줘 실제 SDK 버전이 찍히게 한다.
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
 SDK_FLAGS=(-Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$SDK_PATH")
 
-swift build -c release "${SDK_FLAGS[@]}"
+swift build -c release "$@" "${SDK_FLAGS[@]}"
 APP="build/Rear Window.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$(swift build -c release "${SDK_FLAGS[@]}" --show-bin-path)/RearWindow" "$APP/Contents/MacOS/"
+cp "$(swift build -c release "$@" "${SDK_FLAGS[@]}" --show-bin-path)/RearWindow" "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
 # 아이콘 원본 PNG 는 앱에 넣지 않는다 (아래에서 AppIcon.icns 로 만든다).
 rsync -a --exclude "AppIcon*.png" Resources/ "$APP/Contents/Resources/"
@@ -69,6 +76,6 @@ install_app() {
   fi
 }
 
-if [[ "${1:-}" == "--install" ]]; then
+if ((INSTALL)); then
   install_app
 fi

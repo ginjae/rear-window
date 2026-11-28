@@ -2,9 +2,17 @@
 
 # Rear Window
 
-A tiny, read-only viewer for Markdown, CSV, JSON, and SVG files on macOS, with three bundled libraries: [marked](https://github.com/markedjs/marked) for Markdown, [KaTeX](https://katex.org) for math, and [highlight.js](https://highlightjs.org) for code. The built app is about 3 MB: 2 MB of it is the app icon, and most of the rest is KaTeX.
+A small, read-only macOS viewer for Markdown, CSV, TSV, JSON, JSON Lines, and SVG. It supports live reload, search, and zoom, with offline math and code highlighting for Markdown.
 
 It's named after Hitchcock's *Rear Window* (1954): a window you look through, not one you work in.
+
+## Install
+
+Rear Window runs on macOS 14 or later. Download the macOS ZIP from the [latest release](https://github.com/ginjae/rear-window/releases/latest), unzip it, and move `Rear Window.app` to Applications. The ZIP supports Apple Silicon and Intel Macs.
+
+The app is ad-hoc signed and has no Apple notarization. If macOS blocks the first launch, see [Apple's guidance on opening apps](https://support.apple.com/en-us/102445).
+
+To make Rear Window the default app for Markdown, select a `.md` file in Finder, choose **Get Info → Open with → Rear Window**, and click **Change All**.
 
 ## Features
 
@@ -59,16 +67,21 @@ It's named after Hitchcock's *Rear Window* (1954): a window you look through, no
 
 ## Build
 
-Runs on macOS 14 or later. Building needs the macOS 26 SDK, which comes with Xcode 26 or later or its Command Line Tools.
+Building needs the macOS 26 SDK or later, available with Xcode 26 or later or its Command Line Tools.
 
 ```bash
 ./scripts/bundle.sh            # builds build/Rear Window.app
 ./scripts/bundle.sh --install  # also replaces the installed app
+./scripts/bundle.sh --arch arm64 --arch x86_64  # builds a universal app
 ```
 
 Run the selection and clipboard regression checks with `./scripts/test-selection.sh`. They use a native WebKit window, exercise mouse drags and the Select All/Copy responder actions, and restore the clipboard after checking it. Pixel checks verify that selected text is painted while page margins and code padding stay clear. Visual snapshots for light/dark appearance, narrow windows, and zoom are written to `build/selection-tests/`.
 
-To make Rear Window the default app for Markdown, select a `.md` file in Finder, choose **Get Info → Open with → Rear Window**, and click **Change All**.
+## Bundled library licenses
+
+- [marked](Resources/marked.LICENSE) and [marked-cjk-friendly](Resources/marked-cjk-friendly.LICENSE) use the MIT License.
+- [KaTeX](Resources/katex/LICENSE) uses the MIT License.
+- [highlight.js](Resources/highlight/LICENSE) uses the BSD 3-Clause License.
 
 ## How it works
 
