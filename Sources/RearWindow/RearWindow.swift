@@ -25,10 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// Edit ▸ Find for the frontmost window, and the View menu: how to show a data file, and zoom.
-/// The zoom level is shared by every window and remembered between launches.
 struct ViewerCommands: Commands {
     @AppStorage("zoom") private var zoom = 1.0
     @FocusedObject private var viewer: Viewer?
+    private var zoomControls: ZoomControls { ZoomControls(viewer: viewer, documentZoom: $zoom) }
 
     var body: some Commands {
         CommandGroup(after: .pasteboard) {
@@ -50,12 +50,14 @@ struct ViewerCommands: Commands {
             Divider()
         }
         CommandGroup(after: .toolbar) {
-            Button("Actual Size") { zoom = 1 }.keyboardShortcut("0")
-                .disabled(zoom == 1)
-            Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("+")
-                .disabled(zoom >= zoomRange.upperBound)
-            Button("Zoom Out") { zoom = zoomed(zoom, by: -0.1) }.keyboardShortcut("-")
-                .disabled(zoom <= zoomRange.lowerBound)
+            Button("Fit to Window") { viewer?.setPreviewZoom(nil) }.keyboardShortcut("9")
+                .disabled(viewer?.view != .preview || viewer?.previewZoom == nil)
+            Button("Actual Size") { zoomControls.actualSize() }.keyboardShortcut("0")
+                .disabled(zoomControls.atActualSize)
+            Button("Zoom In") { zoomControls.step(by: 0.1) }.keyboardShortcut("+")
+                .disabled(!zoomControls.canIncrease)
+            Button("Zoom Out") { zoomControls.step(by: -0.1) }.keyboardShortcut("-")
+                .disabled(!zoomControls.canDecrease)
         }
     }
 }
@@ -64,6 +66,41 @@ private let zoomRange = 0.5...3.0
 
 func zoomed(_ zoom: Double, by step: Double) -> Double {
     min(zoomRange.upperBound, max(zoomRange.lowerBound, ((zoom + step) * 10).rounded() / 10))
+}
+
+/// Text uses the saved app-wide zoom. Each SVG preview starts fitted and can be zoomed independently.
+@MainActor private struct ZoomControls {
+    let viewer: Viewer?
+    let documentZoom: Binding<Double>
+
+    private var preview: Viewer? { viewer?.view == .preview ? viewer : nil }
+    var atActualSize: Bool {
+        if let preview { return preview.previewZoom == 1 }
+        return documentZoom.wrappedValue == 1
+    }
+    var canIncrease: Bool {
+        if let preview { return (preview.previewZoom ?? 1) < zoomRange.upperBound }
+        return documentZoom.wrappedValue < zoomRange.upperBound
+    }
+    var canDecrease: Bool {
+        if let preview { return (preview.previewZoom ?? 1) > preview.minimumPreviewZoom }
+        return documentZoom.wrappedValue > zoomRange.lowerBound
+    }
+
+    func step(by amount: Double) {
+        if let preview {
+            let current = preview.previewZoom ?? preview.fittedPreviewZoom
+            let next = current * (1 + amount)
+            preview.setPreviewZoom(min(zoomRange.upperBound, max(preview.minimumPreviewZoom, next)))
+        } else {
+            documentZoom.wrappedValue = zoomed(documentZoom.wrappedValue, by: amount)
+        }
+    }
+
+    func actualSize() {
+        if let preview { preview.setPreviewZoom(1) }
+        else { documentZoom.wrappedValue = 1 }
+    }
 }
 
 /// A file the app shows, read-only. The window reads and watches the file itself (see Viewer),
@@ -121,10 +158,11 @@ struct ViewerWindow: View {
     let fileURL: URL?
     @StateObject private var viewer = Viewer()
     @AppStorage("zoom") private var zoom = 1.0
+    private var zoomControls: ZoomControls { ZoomControls(viewer: viewer, documentZoom: $zoom) }
 
     var body: some View {
         WebView(webView: viewer.webView)
-            .underToolbar(viewer.webView)
+            .underToolbar(viewer)
             .accessibilityHidden(viewer.errorMessage != nil)
             .overlay {
                 if let error = viewer.errorMessage {
@@ -156,14 +194,14 @@ struct ViewerWindow: View {
                 }
                 ToolbarItem {
                     HStack(spacing: 2) { // dividers between the buttons, as in Preview
-                        Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoom = zoomed(zoom, by: -0.1) }
-                            .disabled(zoom <= zoomRange.lowerBound)
+                        Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomControls.step(by: -0.1) }
+                            .disabled(!zoomControls.canDecrease)
                         Divider().frame(height: 16)
-                        Button("Actual Size", systemImage: "1.magnifyingglass") { zoom = 1 }
-                            .disabled(zoom == 1)
+                        Button("Actual Size", systemImage: "1.magnifyingglass") { zoomControls.actualSize() }
+                            .disabled(zoomControls.atActualSize)
                         Divider().frame(height: 16)
-                        Button("Zoom In", systemImage: "plus.magnifyingglass") { zoom = zoomed(zoom, by: 0.1) }
-                            .disabled(zoom >= zoomRange.upperBound)
+                        Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomControls.step(by: 0.1) }
+                            .disabled(!zoomControls.canIncrease)
                     }
                     .labelStyle(.iconOnly)
                 }
@@ -178,11 +216,14 @@ struct ViewerWindow: View {
             .navigationSubtitle(viewer.summary)
             .focusedSceneObject(viewer)
             .onChange(of: fileURL, initial: true) { viewer.fileURL = fileURL }
-            .onChange(of: zoom, initial: true) { viewer.webView.pageZoom = zoom }
+            .onChange(of: zoom, initial: true) { viewer.setDocumentZoom(zoom) }
+            .onReceive(NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: viewer.webView)) { _ in
+                viewer.updatePreviewLayout()
+            }
             .background {
                 // The menu shows ⌘+ (Shift-=); this also accepts plain ⌘=, which is what most people press.
-                Button("Zoom In") { zoom = zoomed(zoom, by: 0.1) }.keyboardShortcut("=").opacity(0).accessibilityHidden(true)
-                    .disabled(zoom >= zoomRange.upperBound)
+                Button("Zoom In") { zoomControls.step(by: 0.1) }.keyboardShortcut("=").opacity(0).accessibilityHidden(true)
+                    .disabled(!zoomControls.canIncrease)
             }
     }
 }
@@ -191,12 +232,13 @@ extension View {
     /// On macOS 26 and later, the page runs under the Liquid Glass toolbar and scrolls beneath it.
     /// obscuredContentInsets tells the web view how much the toolbar covers, so the page still
     /// starts below it.
-    @ViewBuilder func underToolbar(_ webView: WKWebView) -> some View {
+    @ViewBuilder func underToolbar(_ viewer: Viewer) -> some View {
         if #available(macOS 26, *) {
             GeometryReader { proxy in
                 ignoresSafeArea(edges: .top)
                     .onChange(of: proxy.safeAreaInsets.top, initial: true) { _, top in
-                        webView.obscuredContentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+                        viewer.webView.obscuredContentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+                        viewer.updatePreviewLayout()
                     }
             }
             .ignoresSafeArea(edges: .top)
@@ -277,6 +319,11 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var views: [PageView] = []
     @Published private(set) var view: PageView?
     @Published private(set) var errorMessage: String?
+    @Published private(set) var previewZoom: Double?
+
+    private var documentZoom = 1.0
+    private var previewSize: CGSize?
+    private var didSizePreviewWindow = false
 
     private enum FindRequest: Equatable { case update, step(backwards: Bool) }
     private var findRequests: [FindRequest] = []
@@ -300,6 +347,7 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     override init() {
         super.init()
         webView.navigationDelegate = self
+        webView.postsFrameChangedNotifications = true
         webView.setValue(false, forKey: "drawsBackground") // no white flash in dark mode
         loadPage()
     }
@@ -314,10 +362,59 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
 
     func focusSearch() { focusRequests += 1 }
 
+    func setDocumentZoom(_ zoom: Double) {
+        documentZoom = zoom
+        applyZoom()
+    }
+
+    func setPreviewZoom(_ zoom: Double?) {
+        previewZoom = zoom
+        applyZoom()
+    }
+
+    var fittedPreviewZoom: Double {
+        guard let previewSize else { return 1 }
+        var viewport = webView.bounds.size
+        if #available(macOS 26, *) { viewport.height -= webView.obscuredContentInsets.top }
+        return fit(previewSize, in: viewport)
+    }
+
+    var minimumPreviewZoom: Double { min(zoomRange.lowerBound, fittedPreviewZoom / 2) }
+
+    private func fit(_ size: CGSize, in viewport: CGSize) -> Double {
+        guard viewport.width > 2, viewport.height > 2 else { return 1 }
+        // Leave room for the image border and WebKit's viewport rounding at fractional zoom.
+        return min(1, (viewport.width - 2) / size.width, (viewport.height - 2) / size.height)
+    }
+
+    private func applyZoom() {
+        let zoom = view == .preview ? previewZoom ?? fittedPreviewZoom : documentZoom
+        if webView.pageZoom != zoom { webView.pageZoom = zoom }
+    }
+
+    func updatePreviewLayout() {
+        if view == .preview, !didSizePreviewWindow, let previewSize,
+           let window = webView.window, let screen = window.screen {
+            didSizePreviewWindow = true
+            let visible = screen.visibleFrame
+            let frame = window.frame
+            let layout = window.contentLayoutRect
+            let chrome = CGSize(width: frame.width - layout.width, height: frame.height - layout.height)
+            let scale = fit(previewSize, in: CGSize(width: visible.width - chrome.width, height: visible.height - chrome.height))
+            let width = min(visible.width, max(window.minSize.width, ceil(previewSize.width * scale + 2) + chrome.width))
+            let height = min(visible.height, max(window.minSize.height, ceil(previewSize.height * scale + 2) + chrome.height))
+            let x = min(visible.maxX - width, max(visible.minX, frame.midX - width / 2))
+            let y = min(visible.maxY - height, max(visible.minY, frame.midY - height / 2))
+            window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        }
+        applyZoom()
+    }
+
     func show(_ view: PageView?) {
         guard let view, view != self.view, views.contains(view) else { return }
         preferredView = view
         self.view = view
+        applyZoom()
         requestRender()
     }
 
@@ -348,6 +445,9 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func openFile() {
         preferredView = nil
+        previewZoom = nil
+        previewSize = nil
+        didSizePreviewWindow = false
         text = nil
         readError = nil
         pendingChange?.cancel()
@@ -427,7 +527,11 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
                          "format": (Format(fileURL) ?? .markdown).rawValue,
                          "view": preferredView?.rawValue ?? ""]
         let result = try? await webView.callAsyncJavaScript(
-            "return render(text, base, format, view)", arguments: arguments, contentWorld: .page)
+            """
+            const result = render(text, base, format, view);
+            if (format === 'svg' && result.view === 'preview') result.previewSize = await svgPreviewSize();
+            return result;
+            """, arguments: arguments, contentWorld: .page)
         guard loaded, revision == renderRevision else { return false }
         guard let shown = result as? [String: Any], let offered = shown["views"] as? [String] else {
             clearDocumentState()
@@ -437,6 +541,10 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
         }
         views = offered.compactMap(PageView.init)
         view = (shown["view"] as? String).flatMap(PageView.init)
+        if let size = shown["previewSize"] as? [Double], size.count == 2 {
+            previewSize = CGSize(width: size[0], height: size[1])
+        }
+        updatePreviewLayout()
         if preferredView == nil, views.count > 1 { preferredView = view }
         summary = shown["summary"] as? String ?? ""
         errorMessage = nil
@@ -475,6 +583,7 @@ final class Viewer: NSObject, ObservableObject, WKNavigationDelegate {
     private func clearDocumentState() {
         views = []
         view = nil
+        applyZoom()
         summary = ""
         findStatus = ""
     }

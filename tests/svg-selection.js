@@ -59,6 +59,7 @@ check('relative dimensions retain viewBox metadata', reset('<svg xmlns="http://w
 check('relative dimensions use the viewBox size', content.querySelector('img').style.height, '400px');
 check('an absolute height sizes the preview without width or a viewBox', reset('<svg xmlns="http://www.w3.org/2000/svg" height="+64"/>').view, 'preview');
 check('the declared height remains in CSS pixels', content.querySelector('img').style.height, '64px');
+check('preview sizing includes a fallback width for one-dimensional SVG', (await svgPreviewSize())[0] > 48);
 check('an element named parsererror within an SVG is valid XML', reset('<svg xmlns="http://www.w3.org/2000/svg"><parsererror/></svg>').view, 'preview');
 check('unspecified dimensions have a useful summary', reset('<svg xmlns="http://www.w3.org/2000/svg"/>').summary, 'SVG image');
 
@@ -97,6 +98,7 @@ if (window.webkit?.messageHandlers.selectionTest) {
 const artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="576" viewBox="0 0 400 240"><title>SVG preview</title><defs><linearGradient id="gradient"><stop stop-color="#2383e2"/><stop offset="1" stop-color="#9b59b6"/></linearGradient><circle id="dot" r="14" fill="#2383e2"/></defs><rect x="20" y="20" width="120" height="80" rx="8" fill="#e74c3c"/><circle cx="270" cy="65" r="42" fill="url(#gradient)"/><use href="#dot" x="65" y="160"/><path d="M125 170 Q200 100 285 170 T380 170" fill="none" stroke="#37352f" stroke-width="5"/><text x="20" y="220" font-size="20" fill="#37352f">SVG · 벡터 미리보기</text></svg>';
 reset('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200"><rect width="1600" height="1200" fill="#2383e2"/></svg>');
 await decoded();
+check('fit geometry includes the full artwork and preview padding', (await svgPreviewSize()).join(','), '1648,1248');
 const large = content.querySelector('img').getBoundingClientRect(), scroller = document.scrollingElement;
 check('large SVG retains its original width', Math.abs(large.width - 2 - 1600) < 0.5);
 check('large SVG retains its original height', Math.abs(large.height - 2 - 1200) < 0.5);

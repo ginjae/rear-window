@@ -10,7 +10,7 @@ Rear Window is a read-only macOS viewer for Markdown, CSV, TSV, JSON, JSON Lines
 
 - **Markdown** shows tables, task lists, math, and highlighted code in a page inspired by Notion.
 - **CSV and TSV** open as sortable tables. **JSON and JSON Lines** can show expandable trees or tables.
-- **SVG** opens at its original size, with a checkerboard behind transparent areas.
+- **SVG** fits the whole image in the window, with a checkerboard behind transparent areas.
 
 The name comes from Alfred Hitchcock’s *Rear Window* (1954).
 
@@ -38,11 +38,11 @@ JSON preserves key order and number precision. Arrays of objects open as tables,
 
 ### SVG
 
-The preview shows an SVG as an isolated image. The zoom controls let you inspect details and **⌘3** switches to highlighted XML. SVG previews use embedded images, styles, and fonts. **⌘A** then **⌘C** copies the original SVG source from either view.
+The preview sizes the window to the SVG within the display’s usable area. Use **⌘0** for actual size, **⌘9** to fit the window again, and **⌘3** for highlighted XML. SVG previews use embedded images, styles, and fonts. **⌘A** then **⌘C** copies the original SVG source from either view.
 
 ### Search, zoom, and links
 
-Press **⌘F** to find text and **⌘G** or **⇧⌘G** to move between matches. Use **⌘+**, **⌘−**, and **⌘0** to zoom in, zoom out, or reset. Rear Window remembers the reading position for each view and shares the zoom level across windows.
+Press **⌘F** to find text and **⌘G** or **⇧⌘G** to move between matches. Use **⌘+**, **⌘−**, and **⌘0** to zoom in, zoom out, or reset. Rear Window remembers the reading position for each view. Each SVG preview has its own zoom, and text views share a saved zoom level.
 
 Links to supported local files open in Rear Window, other local links reveal the file in Finder, and web links open in your browser. Markdown can display local and remote images. Document scripts are blocked.
 

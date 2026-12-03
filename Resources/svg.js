@@ -78,6 +78,23 @@ function showSVG(text, title, width, height) {
   content.replaceChildren(figure);
 }
 
+// Measure the unzoomed image and its page padding in CSS pixels. SVGs with incomplete dimensions
+// need to load first so WebKit can supply the intrinsic size or its replaced-element fallback.
+async function svgPreviewSize() {
+  const image = content.querySelector(".svg-preview img");
+  if (!image) return null;
+  if (!image.style.width || !image.style.height) {
+    try { await image.decode(); }
+    catch { return null; }
+  }
+  const { width, height } = getComputedStyle(image);
+  const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(document.body);
+  return [
+    parseFloat(width) + parseFloat(paddingLeft) + parseFloat(paddingRight),
+    parseFloat(height) + parseFloat(paddingTop) + parseFloat(paddingBottom),
+  ];
+}
+
 addEventListener("copy", (event) => {
   if (shown.format !== "svg" || shown.view !== "preview") return;
   const selection = getSelection();
